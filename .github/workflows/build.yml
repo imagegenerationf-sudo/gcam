@@ -104,8 +104,15 @@ jobs:
           cd /tmp
           npm pack @mediapipe/selfie_segmentation@0.1.1675465747
           tar xzf mediapipe-selfie_segmentation-*.tgz
-          find package -maxdepth 1 -type f \\( -name '*.js' -o -name '*.wasm' -o -name '*.tflite' -o -name '*.binarypb' \\) -exec cp {} "$GITHUB_WORKSPACE/android/app/src/main/assets/mp/" \\;
-          test -f "$GITHUB_WORKSPACE/android/app/src/main/assets/mp/selfie_segmentation.js"
+          DEST="$GITHUB_WORKSPACE/android/app/src/main/assets/mp"
+          cp package/selfie_segmentation.js "$DEST/"
+          cp package/selfie_segmentation_solution_wasm_bin.js "$DEST/"
+          cp package/selfie_segmentation_solution_wasm_bin.wasm "$DEST/"
+          cp package/selfie_segmentation_solution_simd_wasm_bin.js "$DEST/"
+          cp package/selfie_segmentation_solution_simd_wasm_bin.wasm "$DEST/"
+          cp package/selfie_segmentation.tflite "$DEST/"
+          cp package/selfie_segmentation.binarypb "$DEST/"
+          test -s "$DEST/selfie_segmentation.js"
       - name: APK বানানো
         run: cd android && gradle assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
