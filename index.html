@@ -94,6 +94,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 </section>
 
 <aside id="set" class="sheet hide" aria-label="সেটিংস">
+  <label>AI সুপার রেজল্যুশন (৪x) <input type="checkbox" id="ai"></label>
   <label>নয়েজ কমানো <input type="range" id="nr" min="0" max="100"></label>
   <label>ডিটেইল শার্পনেস <input type="range" id="sh" min="0" max="100"></label>
   <label>ফেস স্মুদের মাত্রা <input type="range" id="fs" min="0" max="100"></label>
@@ -110,7 +111,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 var $=function(s){return document.querySelector(s)};
 var NATIVE=!!window.ZC;
 var v=$('#v'),zoom=1,facing='environment',stream=null,track=null,ic=null,caps={},busy=false,cur=null,photoSet,photoOK=true,pend=0,qp=Promise.resolve(),okT=null,gerr='',lensDevices={main:null,wide:null},lensWarning='',hardwareZoomActive=false;
-var S={nr:68,sh:28,fs:18,fsOn:0,bl:65,mq:1,as:1,hdr:0,pt:1,full:1};
+var S={nr:68,sh:28,fs:18,fsOn:0,bl:65,mq:1,as:1,hdr:0,pt:1,full:1,ai:0};
 try{var sv=JSON.parse(localStorage.getItem('zc4'));if(sv)for(var kk in sv)S[kk]=sv[kk]}catch(e){}
 function store(){try{localStorage.setItem('zc4',JSON.stringify(S))}catch(e){}}
 function msg(t){$('#msg').textContent=t}
@@ -123,14 +124,14 @@ function syncUI(){
   $('#hdr').setAttribute('aria-pressed',S.hdr>0);$('#hdr').textContent=['HDR বন্ধ','HDR অটো','HDR প্রো'][S.hdr];
   $('#pt').setAttribute('aria-pressed',!!S.pt);$('#face').setAttribute('aria-pressed',!!S.fsOn);
   ['nr','sh','fs','bl','mq'].forEach(function(k){$('#'+k).value=S[k]});
-  ['full','as'].forEach(function(k){$('#'+k).checked=!!S[k]});
+  ['full','as','ai'].forEach(function(k){$('#'+k).checked=!!S[k]});
 }
 $('#hdr').onclick=function(){S.hdr=(S.hdr+1)%3;store();syncUI()};
 $('#pt').onclick=function(){S.pt=S.pt?0:1;store();syncUI()};
 $('#face').onclick=function(){S.fsOn=S.fsOn?0:1;store();syncUI()};
 ['nr','sh','fs','bl'].forEach(function(k){$('#'+k).oninput=function(){S[k]=+this.value;store()}});
 $('#mq').onchange=function(){S.mq=+this.value;store()};
-['full','as'].forEach(function(k){$('#'+k).onchange=function(){S[k]=this.checked?1:0;store()}});
+['full','as','ai'].forEach(function(k){$('#'+k).onchange=function(){S[k]=this.checked?1:0;store()}});
 $('#gear').onclick=function(){$('#set').classList.remove('hide')};
 $('#sclose').onclick=function(){$('#set').classList.add('hide')};
 syncUI();
@@ -580,6 +581,29 @@ function enqueue(fr,z,how){
     if(pend)upd();else{if(!$('#msg').textContent.match(/সমস্যা/))msg('✓ ছবি সেভ হয়েছে');clearTimeout(okT);okT=setTimeout(function(){if(!pend)msg('')},3000)}
   });
 }
+var aiWaiters=[];
+window.__zcAiDone=function(encoded){
+  var q=aiWaiters.shift();
+  if(!q)return;
+  if(!encoded){q.resolve(null);return}
+  try{
+    var raw=atob(encoded),bytes=new Uint8Array(raw.length);
+    for(var i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+    createImageBitmap(new Blob([bytes],{type:'image/jpeg'})).then(q.resolve).catch(function(){q.resolve(null)});
+  }catch(e){q.resolve(null)}
+};
+function runNativeAi(canvas){
+  if(!NATIVE||!ZC||typeof ZC.superResolve!=='function')return Promise.resolve(null);
+  return new Promise(function(resolve){
+    var timer=setTimeout(function(){var i=aiWaiters.indexOf(waiter);if(i>=0)aiWaiters.splice(i,1);resolve(null)},120000);
+    var waiter={resolve:function(bitmap){clearTimeout(timer);resolve(bitmap)}};
+    aiWaiters.push(waiter);
+    try{
+      var blob=canvas.toDataURL('image/jpeg',.94).split(',')[1];
+      if(!ZC.superResolve(blob)){aiWaiters.pop();clearTimeout(timer);resolve(null)}
+    }catch(e){aiWaiters.pop();clearTimeout(timer);resolve(null)}
+  });
+}
 async function render(fr,z,how){
   var info={bg:'',hdr:'',gpu:''},W=fr[0].W,H=fr[0].H;
   var G=glInit(),lim=Math.min(G?G.max:4096,S.full?99999:3200),k=Math.min(1,lim/Math.max(W,H)),ow=Math.round(W*k),oh=Math.round(H*k);
@@ -606,9 +630,21 @@ async function render(fr,z,how){
   info.gpu=ok?' · GPU এনহান্স':' · এনহান্স হয়নি ('+gerr+')';
   await sleep(10);
   if(S.pt)softBg(c,mc,info);
+  var aiUsed=false;
+  if(S.ai&&NATIVE){
+    msg('AI Super Resolution চলছে — একটু সময় লাগতে পারে…');
+    var aiBitmap=await runNativeAi(c);
+    if(aiBitmap){
+      var aiCanvas=mk(aiBitmap.width,aiBitmap.height);
+      aiCanvas.getContext('2d').drawImage(aiBitmap,0,0);aiBitmap.close();
+      c.width=aiCanvas.width;c.height=aiCanvas.height;
+      c.getContext('2d').drawImage(aiCanvas,0,0);aiUsed=true;
+      info.gpu+=' · Real-ESRGAN AI 4x';
+    }else info.gpu+=' · AI ব্যর্থ, সাধারণ ছবি রাখা হয়েছে';
+  }else if(S.ai)info.gpu+=' · AI-এর জন্য Android APK প্রয়োজন';
   var blob=await new Promise(function(r){c.toBlob(r,'image/jpeg',.98)});
   var d=new Date(),name='ZoomCam_'+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+'_'+pad(d.getHours())+pad(d.getMinutes())+pad(d.getSeconds())+'.jpg';
-  var text='জুম '+(z===1?zoom:z)+'x'+(hardwareZoomActive?' · হার্ডওয়্যার জুম':' · ডিজিটাল ক্রপ')+' · নয়েজ কমানো '+S.nr+'%'+(lowLight>.25?' (লো-লাইট বুস্ট)':'')+' · আউটপুট '+c.width+'×'+c.height+' ('+(c.width*c.height/1e6).toFixed(1)+'MP) · মূল '+W+'×'+H+' ('+how+') · ফ্রেম মেশানো: '+mergedN+info.hdr+info.gpu+info.bg;
+  var text='জুম '+(z===1?zoom:z)+'x'+(hardwareZoomActive?' · হার্ডওয়্যার জুম':' · ডিজিটাল ক্রপ')+' · নয়েজ কমানো '+S.nr+'%'+(lowLight>.25?' (লো-লাইট বুস্ট)':'')+(aiUsed?' · AI 4x':'')+' · আউটপুট '+c.width+'×'+c.height+' ('+(c.width*c.height/1e6).toFixed(1)+'MP) · মূল '+W+'×'+H+' ('+how+') · ফ্রেম মেশানো: '+mergedN+info.hdr+info.gpu+info.bg;
   var rec={name:name,time:+d,info:text,thumb:await thumbOf(c)};
   if(S.as||NATIVE){
     if(NATIVE){var id=await nativeSave(blob,name);if(id){rec.mid=id;rec.info+=' · গ্যালারিতে সেভ (Pictures/ZoomCam)'}else{rec.blob=blob;rec.info+=' · গ্যালারিতে সেভ হয়নি'}}
