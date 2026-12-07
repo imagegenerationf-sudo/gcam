@@ -334,7 +334,11 @@ var mergedN=1;
 function merge(fr,ow,oh){
   var N=fr.filter(function(o){return o.t===0}),sc=N.map(function(o){return sharp(o.c)}),bi=sc.indexOf(Math.max.apply(null,sc)),ref=N[bi].c;
   var cw=ref.width,ch=ref.height,gw=256,gh=Math.max(96,Math.round(256*ch/cw)),ga=gray(ref,gw,gh);
-  var srScale=1;
+  var maxEdge=Math.max(ow,oh),srScale=1;
+  if(N.length>1&&zoom>=2){
+    if(maxEdge<=1050)srScale=2;
+    else if(maxEdge<=1450)srScale=1.5;
+  }
   var outW=Math.max(1,Math.round(ow*srScale)),outH=Math.max(1,Math.round(oh*srScale));
   var base=mk(outW,outH),x=base.getContext('2d'),aligned=[];
   x.imageSmoothingEnabled=false;
