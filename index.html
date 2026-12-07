@@ -109,7 +109,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 var $=function(s){return document.querySelector(s)};
 var NATIVE=!!window.ZC;
 var v=$('#v'),zoom=1,facing='environment',stream=null,track=null,ic=null,caps={},busy=false,cur=null,photoSet,photoOK=true,pend=0,qp=Promise.resolve(),okT=null,gerr='',lensDevices={main:null,wide:null},lensWarning='',hardwareZoomActive=false;
-var S={sh:28,fs:18,fsOn:0,bl:65,mq:0,as:1,hdr:0,pt:1,full:1};
+var S={sh:28,fs:18,fsOn:0,bl:65,mq:1,as:1,hdr:0,pt:1,full:1};
 try{var sv=JSON.parse(localStorage.getItem('zc4'));if(sv)for(var kk in sv)S[kk]=sv[kk]}catch(e){}
 function store(){try{localStorage.setItem('zc4',JSON.stringify(S))}catch(e){}}
 function msg(t){$('#msg').textContent=t}
