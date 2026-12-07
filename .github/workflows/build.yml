@@ -126,6 +126,7 @@ jobs:
           import java.util.concurrent.CountDownLatch;
           import java.util.concurrent.TimeUnit;
           import java.util.concurrent.atomic.AtomicReference;
+          import java.util.concurrent.atomic.AtomicInteger;
           import org.json.JSONArray;
           import org.json.JSONObject;
           import android.content.Context;
@@ -261,8 +262,10 @@ jobs:
                       HandlerThread thread = new HandlerThread("ZoomCam-Camera2");
                       thread.start();
                       Handler handler = new Handler(thread.getLooper());
-                      CountDownLatch finished = new CountDownLatch(1);
-                      AtomicReference<String> result = new AtomicReference<>("");
+                      final int frameCount = 3;
+                      CountDownLatch finished = new CountDownLatch(frameCount);
+                      AtomicReference<JSONArray> frames = new AtomicReference<>(new JSONArray());
+                      AtomicInteger received = new AtomicInteger(0);
                       AtomicReference<CameraDevice> deviceRef = new AtomicReference<>();
                       AtomicReference<CameraCaptureSession> sessionRef = new AtomicReference<>();
                       AtomicReference<ImageReader> readerRef = new AtomicReference<>();
@@ -277,18 +280,13 @@ jobs:
                           long best = 0;
                           for (Size size : sizes) {
                               long pixels = (long) size.getWidth() * size.getHeight();
-                              if (pixels <= 16000000L && pixels > best) {
-                                  chosen = size;
-                                  best = pixels;
-                              }
+                              if (pixels <= 16000000L && pixels > best) { chosen = size; best = pixels; }
                           }
-                          if (best == 0) {
-                              for (Size size : sizes) {
-                                  long pixels = (long) size.getWidth() * size.getHeight();
-                                  if (pixels > best) { chosen = size; best = pixels; }
-                              }
+                          if (best == 0) for (Size size : sizes) {
+                              long pixels = (long) size.getWidth() * size.getHeight();
+                              if (pixels > best) { chosen = size; best = pixels; }
                           }
-                          final ImageReader reader = ImageReader.newInstance(chosen.getWidth(), chosen.getHeight(), ImageFormat.JPEG, 2);
+                          final ImageReader reader = ImageReader.newInstance(chosen.getWidth(), chosen.getHeight(), ImageFormat.JPEG, frameCount + 1);
                           readerRef.set(reader);
                           reader.setOnImageAvailableListener(r -> {
                               Image image = null;
@@ -298,32 +296,22 @@ jobs:
                                       ByteBuffer buffer = image.getPlanes()[0].getBuffer();
                                       byte[] bytes = new byte[buffer.remaining()];
                                       buffer.get(bytes);
-                                      result.set(Base64.encodeToString(bytes, Base64.NO_WRAP));
+                                      synchronized (frames) { frames.get().put(Base64.encodeToString(bytes, Base64.NO_WRAP)); }
+                                      if (received.incrementAndGet() >= frameCount) finished.countDown();
+                                      else finished.countDown();
                                   }
                               } catch (Exception ignored) {
+                                  finished.countDown();
                               } finally {
                                   if (image != null) image.close();
-                                  finished.countDown();
                               }
                           }, handler);
                           CountDownLatch opened = new CountDownLatch(1);
                           AtomicReference<CameraDevice> openedDevice = new AtomicReference<>();
                           manager.openCamera(cameraId, new CameraDevice.StateCallback() {
-                              @Override public void onOpened(CameraDevice camera) {
-                                  deviceRef.set(camera);
-                                  openedDevice.set(camera);
-                                  opened.countDown();
-                              }
-                              @Override public void onDisconnected(CameraDevice camera) {
-                                  camera.close();
-                                  opened.countDown();
-                                  finished.countDown();
-                              }
-                              @Override public void onError(CameraDevice camera, int error) {
-                                  camera.close();
-                                  opened.countDown();
-                                  finished.countDown();
-                              }
+                              @Override public void onOpened(CameraDevice camera) { deviceRef.set(camera); openedDevice.set(camera); opened.countDown(); }
+                              @Override public void onDisconnected(CameraDevice camera) { camera.close(); opened.countDown(); finished.countDown(); }
+                              @Override public void onError(CameraDevice camera, int error) { camera.close(); opened.countDown(); finished.countDown(); }
                           }, handler);
                           if (!opened.await(8, TimeUnit.SECONDS) || openedDevice.get() == null) return "";
                           CameraDevice camera = openedDevice.get();
@@ -336,43 +324,49 @@ jobs:
                                           CaptureRequest.Builder request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
                                           request.addTarget(reader.getSurface());
                                           request.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO);
-                                          request.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
+                                          int[] afModes = chars.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
+                                          if (afModes != null) {
+                                              for (int mode : afModes) if (mode == CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) {
+                                                  request.set(CaptureRequest.CONTROL_AF_MODE, mode); break;
+                                              }
+                                          }
                                           request.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
                                           Rect active = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
                                           Float maxZoom = chars.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
                                           float z = Math.max(1f, requestedZoom);
-                                          if (active != null && maxZoom != null && maxZoom >= 1f && z > 1f) {
+                                          if (active != null && maxZoom != null && z > 1f) {
                                               z = Math.min(z, maxZoom);
                                               int cw = Math.max(2, (int)(active.width() / z));
                                               int ch = Math.max(2, (int)(active.height() / z));
-                                              int left = active.centerX() - cw / 2;
-                                              int top = active.centerY() - ch / 2;
+                                              int left = active.centerX() - cw / 2, top = active.centerY() - ch / 2;
                                               request.set(CaptureRequest.SCALER_CROP_REGION, new Rect(left, top, left + cw, top + ch));
                                           }
-                                          session.capture(request.build(), new CameraCaptureSession.CaptureCallback() {
-                                              @Override public void onCaptureFailed(CameraCaptureSession s, CaptureRequest q, CaptureFailure f) {
+                                          java.util.ArrayList<CaptureRequest> burst = new java.util.ArrayList<>();
+                                          for (int i = 0; i < frameCount; i++) burst.add(request.build());
+                                          session.captureBurst(burst, new CameraCaptureSession.CaptureCallback() {
+                                              @Override public void onCaptureFailed(CameraCaptureSession ss, CaptureRequest q, CaptureFailure failure) {
                                                   finished.countDown();
                                               }
                                           }, handler);
                                       } catch (Exception e) {
-                                          finished.countDown();
+                                          while (finished.getCount() > 0) finished.countDown();
                                       }
                                       configured.countDown();
                                   }
                                   @Override public void onConfigureFailed(CameraCaptureSession session) {
                                       configured.countDown();
-                                      finished.countDown();
+                                      while (finished.getCount() > 0) finished.countDown();
                                   }
                               }, handler);
                           if (!configured.await(8, TimeUnit.SECONDS)) return "";
-                          finished.await(15, TimeUnit.SECONDS);
-                          return result.get();
+                          finished.await(18, TimeUnit.SECONDS);
+                          return frames.get().length() > 0 ? frames.get().toString() : "";
                       } catch (Exception e) {
                           return "";
                       } finally {
-                          try { CameraCaptureSession s = sessionRef.get(); if (s != null) s.close(); } catch (Exception ignored) {}
-                          try { CameraDevice d = deviceRef.get(); if (d != null) d.close(); } catch (Exception ignored) {}
-                          try { ImageReader r = readerRef.get(); if (r != null) r.close(); } catch (Exception ignored) {}
+                          try { CameraCaptureSession session = sessionRef.get(); if (session != null) session.close(); } catch (Exception ignored) {}
+                          try { CameraDevice device = deviceRef.get(); if (device != null) device.close(); } catch (Exception ignored) {}
+                          try { ImageReader reader = readerRef.get(); if (reader != null) reader.close(); } catch (Exception ignored) {}
                           thread.quitSafely();
                       }
                   }
