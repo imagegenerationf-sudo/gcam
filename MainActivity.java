@@ -371,7 +371,7 @@ public class MainActivity extends Activity {
             Canvas inputCanvas = new Canvas(input);
             Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
             inputCanvas.drawBitmap(original, null, new Rect(0, 0, contentW, contentH), paint);
-            if (w != ow || h != oh) original.recycle();
+            if (contentW != ow || contentH != oh) original.recycle();
 
             Interpreter.Options options = new Interpreter.Options();
             options.setNumThreads(2);
@@ -384,7 +384,7 @@ public class MainActivity extends Activity {
                 int[] inShape = interpreter.getInputTensor(0).shape();
                 int[] outShape = interpreter.getOutputTensor(0).shape();
                 if (inShape.length != 4 || inShape[1] != 128 || inShape[2] != 128 || inShape[3] != 3 ||
-                    outShape.length != 4 || outShape[1] != 3 || outShape[2] != 512 || outShape[3] != 512) {
+                    outShape.length != 4 || outShape[1] != 512 || outShape[2] != 512 || outShape[3] != 3) {
                     throw new IllegalStateException("Unsupported Real-ESRGAN tensor shape");
                 }
                 Bitmap output = Bitmap.createBitmap(w * 4, h * 4, Bitmap.Config.ARGB_8888);
@@ -413,12 +413,12 @@ public class MainActivity extends Activity {
                         interpreter.run(in, out);
                         FloatBuffer values = out.asFloatBuffer();
                         int[] rgb = new int[512 * 512];
-                        // Qualcomm's exported model uses NCHW output: [1,3,512,512].
+                        // Qualcomm model output is NHWC: [1,512,512,3].
                         int plane = 512 * 512;
                         for (int q = 0; q < plane; q++) {
-                            int r = Math.max(0, Math.min(255, Math.round(values.get(q) * 255f)));
-                            int g = Math.max(0, Math.min(255, Math.round(values.get(plane + q) * 255f)));
-                            int b = Math.max(0, Math.min(255, Math.round(values.get(2 * plane + q) * 255f)));
+                            int r = Math.max(0, Math.min(255, Math.round(values.get(q * 3) * 255f)));
+                            int g = Math.max(0, Math.min(255, Math.round(values.get(q * 3 + 1) * 255f)));
+                            int b = Math.max(0, Math.min(255, Math.round(values.get(q * 3 + 2) * 255f)));
                             rgb[q] = 0xff000000 | (r << 16) | (g << 8) | b;
                         }
                         Bitmap tileBitmap = Bitmap.createBitmap(rgb, 512, 512, Bitmap.Config.ARGB_8888);
