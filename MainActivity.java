@@ -15,6 +15,18 @@ import android.util.Base64;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.graphics.ImageFormat;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import org.tensorflow.lite.Interpreter;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
+import java.util.List;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraDevice;
@@ -304,6 +316,114 @@ public class MainActivity extends Activity {
                 if (reader != null) try { reader.close(); } catch (Exception ignored) {}
                 handler.post(new Runnable() { @Override public void run() { thread.quitSafely(); } });
             }
+        }
+
+        @JavascriptInterface
+        public String superResolve(String jpegBase64) {
+            try {
+                byte[] input = Base64.decode(jpegBase64, Base64.DEFAULT);
+                Bitmap source = BitmapFactory.decodeByteArray(input, 0, input.length);
+                if (source == null) return "";
+                Bitmap result = runRealEsrgan(source);
+                source.recycle();
+                if (result == null) return "";
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                result.compress(Bitmap.CompressFormat.JPEG, 94, out);
+                result.recycle();
+                return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+            } catch (Throwable e) {
+                return "";
+            }
+        }
+
+        private Bitmap runRealEsrgan(Bitmap original) throws Exception {
+            final int tile = 128, scale = 4, overlap = 16;
+            int ow = original.getWidth(), oh = original.getHeight();
+            // Cap the AI input to one megapixel to keep the 4x output within
+            // a practical memory budget on mid-range phones.
+            double factor = Math.min(1.0, Math.sqrt(1000000.0 / ((double)ow * oh)));
+            int w = Math.max(128, (int)Math.round(ow * factor));
+            int h = Math.max(128, (int)Math.round(oh * factor));
+            Bitmap input = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas inputCanvas = new Canvas(input);
+            Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+            inputCanvas.drawBitmap(original, null, new Rect(0, 0, w, h), paint);
+            if (w != ow || h != oh) original.recycle();
+
+            Interpreter.Options options = new Interpreter.Options();
+            options.setNumThreads(2);
+            Interpreter interpreter = new Interpreter(getAssets().openFd("realesr_general_x4v3.tflite"), options);
+            try {
+                int[] inShape = interpreter.getInputTensor(0).shape();
+                int[] outShape = interpreter.getOutputTensor(0).shape();
+                if (inShape.length != 4 || inShape[1] != 128 || inShape[2] != 128 || inShape[3] != 3 ||
+                    outShape.length != 4 || outShape[1] != 3 || outShape[2] != 512 || outShape[3] != 512) {
+                    throw new IllegalStateException("Unsupported Real-ESRGAN tensor shape");
+                }
+                Bitmap output = Bitmap.createBitmap(w * 4, h * 4, Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(output);
+                Paint draw = new Paint(Paint.FILTER_BITMAP_FLAG);
+                List<Integer> xs = tileStarts(w), ys = tileStarts(h);
+                float[] pixels = new float[tile * tile * 3];
+                ByteBuffer in = ByteBuffer.allocateDirect(pixels.length * 4).order(ByteOrder.nativeOrder());
+                ByteBuffer out = ByteBuffer.allocateDirect(3 * 512 * 512 * 4).order(ByteOrder.nativeOrder());
+                for (int yi = 0; yi < ys.size(); yi++) {
+                    int y = ys.get(yi);
+                    for (int xi = 0; xi < xs.size(); xi++) {
+                        int x = xs.get(xi);
+                        Bitmap patch = Bitmap.createBitmap(input, x, y, tile, tile);
+                        int[] argb = new int[tile * tile];
+                        patch.getPixels(argb, 0, tile, 0, 0, tile, tile);
+                        patch.recycle();
+                        int p = 0;
+                        for (int color : argb) {
+                            pixels[p++] = ((color >> 16) & 255) / 255.0f;
+                            pixels[p++] = ((color >> 8) & 255) / 255.0f;
+                            pixels[p++] = (color & 255) / 255.0f;
+                        }
+                        in.rewind(); in.asFloatBuffer().put(pixels);
+                        out.rewind();
+                        interpreter.run(in, out);
+                        FloatBuffer values = out.asFloatBuffer();
+                        int[] rgb = new int[512 * 512];
+                        // Qualcomm's exported model uses NCHW output: [1,3,512,512].
+                        int plane = 512 * 512;
+                        for (int q = 0; q < plane; q++) {
+                            int r = Math.max(0, Math.min(255, Math.round(values.get(q) * 255f)));
+                            int g = Math.max(0, Math.min(255, Math.round(values.get(plane + q) * 255f)));
+                            int b = Math.max(0, Math.min(255, Math.round(values.get(2 * plane + q) * 255f)));
+                            rgb[q] = 0xff000000 | (r << 16) | (g << 8) | b;
+                        }
+                        Bitmap tileBitmap = Bitmap.createBitmap(rgb, 512, 512, Bitmap.Config.ARGB_8888);
+                        int left = xi == 0 ? 0 : (xs.get(xi - 1) + tile - x) / 2;
+                        int right = xi == xs.size() - 1 ? 0 : (x + tile - xs.get(xi + 1)) / 2;
+                        int top = yi == 0 ? 0 : (ys.get(yi - 1) + tile - y) / 2;
+                        int bottom = yi == ys.size() - 1 ? 0 : (y + tile - ys.get(yi + 1)) / 2;
+                        Rect src = new Rect(left * 4, top * 4, (tile - right) * 4, (tile - bottom) * 4);
+                        Rect dst = new Rect((x + left) * 4, (y + top) * 4, (x + tile - right) * 4, (y + tile - bottom) * 4);
+                        canvas.drawBitmap(tileBitmap, src, dst, draw);
+                        tileBitmap.recycle();
+                    }
+                }
+                input.recycle();
+                if (w != ow || h != oh) {
+                    Bitmap scaled = Bitmap.createScaledBitmap(output, ow * 4, oh * 4, true);
+                    output.recycle();
+                    return scaled;
+                }
+                return output;
+            } finally {
+                interpreter.close();
+            }
+        }
+
+        private List<Integer> tileStarts(int length) {
+            List<Integer> starts = new ArrayList<>();
+            if (length <= 128) { starts.add(0); return starts; }
+            int last = length - 128;
+            for (int p = 0; p < last; p += 96) starts.add(p);
+            if (starts.isEmpty() || starts.get(starts.size() - 1) != last) starts.add(last);
+            return starts;
         }
 
         @JavascriptInterface
