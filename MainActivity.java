@@ -5,12 +5,16 @@ import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.util.Base64;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import android.util.SizeF;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
@@ -21,6 +25,8 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import androidx.webkit.WebViewAssetLoader;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.io.InputStream;
 import java.io.OutputStream;
 
@@ -129,6 +135,30 @@ public class MainActivity extends Activity {
     }
 
     class Bridge {
+        @JavascriptInterface
+        public String cams() {
+            try {
+                CameraManager m = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+                JSONArray a = new JSONArray();
+                for (String id : m.getCameraIdList()) {
+                    CameraCharacteristics c = m.getCameraCharacteristics(id);
+                    Integer face = c.get(CameraCharacteristics.LENS_FACING);
+                    if (face == null || face != CameraCharacteristics.LENS_FACING_BACK) continue;
+                    float[] fl = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+                    SizeF ps = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+                    if (fl == null || fl.length == 0 || ps == null) continue;
+                    double diag = Math.sqrt(ps.getWidth() * ps.getWidth() + ps.getHeight() * ps.getHeight());
+                    JSONObject o = new JSONObject();
+                    o.put("id", id);
+                    o.put("eq", fl[0] * 43.27 / diag);
+                    a.put(o);
+                }
+                return a.toString();
+            } catch (Exception e) {
+                return "[]";
+            }
+        }
+
         @JavascriptInterface
         public String save(String b64, String name) {
             try {
