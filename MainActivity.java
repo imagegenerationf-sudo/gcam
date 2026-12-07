@@ -258,6 +258,26 @@ public class MainActivity extends Activity {
                                             CaptureRequest.Builder request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
                                             request.addTarget(reader.getSurface());
                                             request.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
+                                            request.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
+                                            request.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO);
+                                            int[] nrModes = chars.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES);
+                                            if (nrModes != null) {
+                                                for (int mode : nrModes) {
+                                                    if (mode == CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY) {
+                                                        request.set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY);
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                            int[] edgeModes = chars.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES);
+                                            if (edgeModes != null) {
+                                                for (int mode : edgeModes) {
+                                                    if (mode == CaptureRequest.EDGE_MODE_HIGH_QUALITY) {
+                                                        request.set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_HIGH_QUALITY);
+                                                        break;
+                                                    }
+                                                }
+                                            }
                                             Integer orientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION);
                                             if (orientation != null) request.set(CaptureRequest.JPEG_ORIENTATION, orientation);
                                             session.capture(request.build(), new CameraCaptureSession.CaptureCallback() {}, handler);
