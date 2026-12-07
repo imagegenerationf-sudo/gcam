@@ -259,7 +259,7 @@ async function shoot(){
   if(pend>=2){msg('আগের ছবিগুলো প্রসেস হচ্ছে, একটু অপেক্ষা করুন…');return}
   busy=true;$('#snap').disabled=true;
   var vf=$('#vf');vf.classList.remove('fl');void vf.offsetWidth;vf.classList.add('fl');
-  var z=hardwareZoomActive?1:(zoom===0.5?1:zoom),out=[],how={m:hardwareZoomActive?'ক্যামেরার হার্ডওয়্যার জুম':'ডিজিটাল ক্রপ'},ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
+  var z=(NATIVE&&facing==='environment')?1:(hardwareZoomActive?1:(zoom===0.5?1:zoom)),out=[],how={m:(NATIVE&&facing==='environment')?'Native Camera2 sensor crop':(hardwareZoomActive?'ক্যামেরার হার্ডওয়্যার জুম':'ডিজিটাল ক্রপ')},ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
   var n=(NATIVE&&facing==='environment')?1:(S.mq===0?1:(S.mq===1?2:3));
   if(!(NATIVE&&facing==='environment')&&S.hdr===2&&ec){lo=Math.max(ec.min,-2);hi=Math.min(ec.max,2);hdr=(lo<=-.9&&hi>=.9)}
   try{
