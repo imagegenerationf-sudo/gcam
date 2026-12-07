@@ -226,17 +226,10 @@ async function setExp(val){
 }
 async function oneFrame(t,z,out,how){
   var b=null,nativeShot=false;
-  if(NATIVE&&facing==='environment'&&typeof ZC.capture==='function'){
-    try{
-      var encoded=ZC.capture();
-      if(encoded){
-        var raw=atob(encoded),bytes=new Uint8Array(raw.length);
-        for(var q=0;q<raw.length;q++)bytes[q]=raw.charCodeAt(q);
-        b=await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}));
-        nativeShot=true;how.m='Native Camera2 JPEG';
-      }
-    }catch(e){b=null}
-  }
+  // Native Camera2 still capture is temporarily bypassed: its current
+  // ImageReader-only session has no preview stream and does not wait for AF lock.
+  // Prefer ImageCapture.takePhoto() from the active preview camera instead.
+
   if(!b&&ic&&photoOK){try{b=await createImageBitmap(await ic.takePhoto(photoSet));how.m='ক্যামেরার ফটো'}catch(e){b=null;photoOK=false}}
   if(!b){
     if(!stream)throw new Error('ক্যামেরা সংযোগ নেই');
@@ -258,9 +251,9 @@ async function shoot(){
   var z=hardwareZoomActive?1:(zoom===0.5?1:zoom),out=[],how={m:hardwareZoomActive?'ক্যামেরার হার্ডওয়্যার জুম':'ডিজিটাল ক্রপ'},ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
   var n=S.mq===0?1:(S.mq===1?(z>=2?3:1):(z>=2?5:3));
   if(S.hdr===2&&ec){lo=Math.max(ec.min,-2);hi=Math.min(ec.max,2);hdr=(lo<=-.9&&hi>=.9)}
-  var nativeMode=NATIVE&&facing==='environment'&&typeof ZC.capture==='function';
+  var nativeMode=false;
   try{
-    msg(nativeMode?'Native Camera2 দিয়ে ছবি তোলা হচ্ছে — ফোন স্থির রাখুন…':'ছবি তোলা হচ্ছে — স্থির রাখুন…');
+    msg('Preview camera দিয়ে ছবি তোলা হচ্ছে — ফোকাস স্থির হতে দিন…');
     if(nativeMode){
       if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null;track=null;ic=null}
       await sleep(250);
