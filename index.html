@@ -137,7 +137,7 @@ syncUI();
 /* ---------- জুম ও ভিউফাইন্ডার ---------- */
 [0.5,1,2,3,4].forEach(function(z){
   var b=document.createElement('button');b.className='z';b.textContent=z+'x';
-  b.onclick=function(){if(zoom===z)return;zoom=z;setZoom();applyHardwareZoom()};$('#zb').appendChild(b);
+  b.onclick=function(){if(zoom===z)return;zoom=z;setZoom();if(facing==='environment')start();else setZoom()};$('#zb').appendChild(b);
 });
 async function tuneCameraTrack(){
   if(!track||!caps)return;
@@ -153,7 +153,7 @@ async function applyHardwareZoom(){
   try{
     await track.applyConstraints({advanced:[{zoom:zoom}]});
     var actual=track.getSettings?track.getSettings().zoom:null;
-    hardwareZoomActive=actual==null?true:Math.abs(actual-zoom)<.08;
+    hardwareZoomActive=actual!=null&&isFinite(actual)&&Math.abs(actual-zoom)<.08;
   }catch(e){hardwareZoomActive=false}
 }
 function setZoom(){
@@ -203,6 +203,7 @@ async function start(){
     ic=window.ImageCapture?new ImageCapture(track):null;photoOK=!!ic;photoSet=undefined;
     await tuneCameraTrack();
     await applyHardwareZoom();
+    setZoom();
     if(ic){
       try{var pc=await ic.getPhotoCapabilities();if(pc.imageWidth&&pc.imageHeight)photoSet={imageWidth:pc.imageWidth.max,imageHeight:pc.imageHeight.max}}catch(e){}
     }else if(caps.width&&caps.height&&caps.width.max>1920){
