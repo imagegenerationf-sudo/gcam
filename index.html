@@ -207,7 +207,9 @@ async function start(){
     await applyHardwareZoom();
     setZoom();
     if(ic){
-      try{var pc=await ic.getPhotoCapabilities();if(pc.imageWidth&&pc.imageHeight)photoSet={imageWidth:pc.imageWidth.max,imageHeight:pc.imageHeight.max}}catch(e){}
+      // ImageCapture.takePhoto() returns the still-photo stream at the camera's still resolution.
+      // Do not pass constraint objects to takePhoto; that API accepts no arguments.
+      try{var pc=await ic.getPhotoCapabilities();photoSet=pc&&pc.imageWidth&&pc.imageHeight?{w:pc.imageWidth.max,h:pc.imageHeight.max}:null}catch(e){photoSet=null}
     }else if(caps.width&&caps.height&&caps.width.max>1920){
       try{await track.applyConstraints({width:{ideal:caps.width.max},height:{ideal:caps.height.max}})}catch(e){}
     }
@@ -230,7 +232,7 @@ async function oneFrame(t,z,out,how){
   // ImageReader-only session has no preview stream and does not wait for AF lock.
   // Prefer ImageCapture.takePhoto() from the active preview camera instead.
 
-  if(!b&&ic&&photoOK){try{b=await createImageBitmap(await ic.takePhoto(photoSet));how.m='ক্যামেরার ফটো'}catch(e){b=null;photoOK=false}}
+  if(!b&&ic&&photoOK){try{b=await createImageBitmap(await ic.takePhoto());how.m='ক্যামেরার ফটো';how.still=true}catch(e){b=null;photoOK=false;how.captureError=String(e&&e.message||e)}}
   if(!b){
     if(!stream)throw new Error('ক্যামেরা সংযোগ নেই');
     if(v.requestVideoFrameCallback)await new Promise(function(r){v.requestVideoFrameCallback(r)});else await sleep(90);
@@ -599,7 +601,7 @@ function runNativeAi(canvas){
 }
 async function render(fr,z,how){
   var info={bg:'',hdr:'',gpu:''},W=fr[0].W,H=fr[0].H;
-  var G=glInit(),lim=Math.min(G?G.max:4096,S.full?99999:3200),k=Math.min(1,lim/Math.max(W,H)),ow=Math.round(W*k),oh=Math.round(H*k);
+  var G=glInit(),lim=Math.min(G?G.max:8192,99999),k=Math.min(1,lim/Math.max(W,H)),ow=Math.round(W*k),oh=Math.round(H*k);
   await sleep(10);
   var m=merge(fr,ow,oh),c=m.base;
   fr.length=0;
@@ -638,7 +640,7 @@ async function render(fr,z,how){
   }else if(S.ai)info.gpu+=' · AI-এর জন্য Android APK প্রয়োজন';
   var blob=await new Promise(function(r){c.toBlob(r,'image/jpeg',.98)});
   var d=new Date(),name='ZoomCam_'+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+'_'+pad(d.getHours())+pad(d.getMinutes())+pad(d.getSeconds())+'.jpg';
-  var text='জুম '+(z===1?zoom:z)+'x'+(hardwareZoomActive?' · হার্ডওয়্যার জুম':' · ডিজিটাল ক্রপ')+' · নয়েজ কমানো '+S.nr+'%'+(lowLight>.25?' (লো-লাইট বুস্ট)':'')+(aiUsed?' · AI 4x':'')+' · আউটপুট '+c.width+'×'+c.height+' ('+(c.width*c.height/1e6).toFixed(1)+'MP) · মূল '+W+'×'+H+' ('+how+') · ফ্রেম মেশানো: '+mergedN+info.hdr+info.gpu+info.bg;
+  var text='জুম '+(z===1?zoom:z)+'x'+(hardwareZoomActive?' · হার্ডওয়্যার জুম':' · ডিজিটাল ক্রপ')+' · নয়েজ কমানো '+S.nr+'%'+(lowLight>.25?' (লো-লাইট বুস্ট)':'')+(aiUsed?' · AI 4x':'')+' · আউটপুট '+c.width+'×'+c.height+' ('+(c.width*c.height/1e6).toFixed(1)+'MP) · মূল '+W+'×'+H+' ('+how+')'+(how.captureError?' · still capture failed: '+how.captureError:'')+' · ফ্রেম মেশানো: '+mergedN+info.hdr+info.gpu+info.bg;
   var rec={name:name,time:+d,info:text,thumb:await thumbOf(c)};
   if(S.as||NATIVE){
     if(NATIVE){var id=await nativeSave(blob,name);if(id){rec.mid=id;rec.info+=' · গ্যালারিতে সেভ (Pictures/ZoomCam)'}else{rec.blob=blob;rec.info+=' · গ্যালারিতে সেভ হয়নি'}}
