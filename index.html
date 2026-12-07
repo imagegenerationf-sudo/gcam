@@ -231,10 +231,20 @@ async function oneFrame(t,z,out,how){
       var was=!!stream;
       if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null;track=null;ic=null}
       var encoded=ZC.capture(String(candidates[0].id),1);
-      if(!encoded)throw new Error('Camera2 still capture failed');
-      b=await createImageBitmap(await (await fetch('data:image/jpeg;base64,'+encoded)).blob());
-      how.m='Native Camera2 JPEG · '+candidates[0].eq.toFixed(1)+'mm eq';
+      if(!encoded)throw new Error('Camera2 burst capture failed');
+      var burst=JSON.parse(encoded);
+      if(!Array.isArray(burst)||!burst.length)throw new Error('Camera2 burst empty');
+      var cropZoom=zoom===0.5?1:zoom;
+      for(var bi=0;bi<burst.length;bi++){
+        var bb=await createImageBitmap(await (await fetch('data:image/jpeg;base64,'+burst[bi])).blob());
+        var bw=bb.width,bh=bb.height,bcw=Math.max(1,Math.round(bw/cropZoom)),bch=Math.max(1,Math.round(bh/cropZoom)),bc=mk(bcw,bch);
+        bc.getContext('2d').drawImage(bb,(bw-bcw)/2,(bh-bch)/2,bcw,bch,0,0,bcw,bch);
+        out.push({c:bc,t:0,W:bw,H:bh,sourceW:bw,sourceH:bh});
+        if(bb.close)bb.close();
+      }
+      how.m='Camera2 3-frame burst · '+candidates[0].eq.toFixed(1)+'mm eq';
       if(was){await start()}
+      return;
     }catch(nativeError){
       if(!stream)try{await start()}catch(ignore){}
       if(!stream)throw nativeError;
@@ -260,7 +270,7 @@ async function shoot(){
   busy=true;$('#snap').disabled=true;
   var vf=$('#vf');vf.classList.remove('fl');void vf.offsetWidth;vf.classList.add('fl');
   var z=(NATIVE&&facing==='environment')?(zoom===0.5?1:zoom):(hardwareZoomActive?1:(zoom===0.5?1:zoom)),out=[],how={m:(NATIVE&&facing==='environment')?'Native full-resolution sensor crop':(hardwareZoomActive?'ক্যামেরার হার্ডওয়্যার জুম':'ডিজিটাল ক্রপ')},ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
-  var n=(NATIVE&&facing==='environment')?3:(S.mq===0?1:(S.mq===1?2:3));
+  var n=(NATIVE&&facing==='environment')?1:(S.mq===0?1:(S.mq===1?2:3));
   if(!(NATIVE&&facing==='environment')&&S.hdr===2&&ec){lo=Math.max(ec.min,-2);hi=Math.min(ec.max,2);hdr=(lo<=-.9&&hi>=.9)}
   try{
     msg('ছবি তোলা হচ্ছে — স্থির রাখুন…');
