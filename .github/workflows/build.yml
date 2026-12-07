@@ -14,7 +14,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+#      - uses: android-actions/setup-android@v3
       - name: Android SDK প্ল্যাটফর্ম
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0" || true
       - uses: gradle/actions/setup-gradle@v4
