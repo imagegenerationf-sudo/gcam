@@ -270,7 +270,6 @@ jobs:
                       AtomicReference<CameraDevice> deviceRef = new AtomicReference<>();
                       AtomicReference<CameraCaptureSession> sessionRef = new AtomicReference<>();
                       AtomicReference<ImageReader> readerRef = new AtomicReference<>();
-                      AtomicReference<ImageReader> previewReaderRef = new AtomicReference<>();
                       try {
                           CameraManager manager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
                           CameraCharacteristics chars = manager.getCameraCharacteristics(cameraId);
@@ -308,26 +307,6 @@ jobs:
                                   if (image != null) image.close();
                               }
                           }, handler);
-                          Size[] yuvSizes = map.getOutputSizes(ImageFormat.YUV_420_888);
-                          if (yuvSizes == null || yuvSizes.length == 0) return "";
-                          Size previewSize = yuvSizes[0];
-                          long previewArea = Long.MAX_VALUE;
-                          for (Size size : yuvSizes) {
-                              long area = (long) size.getWidth() * size.getHeight();
-                              if (area <= 640L * 480L && area > 0 && area < previewArea) {
-                                  previewSize = size;
-                                  previewArea = area;
-                              }
-                          }
-                          final ImageReader previewReader = ImageReader.newInstance(
-                              previewSize.getWidth(), previewSize.getHeight(), ImageFormat.YUV_420_888, 3);
-                          previewReaderRef.set(previewReader);
-                          previewReader.setOnImageAvailableListener(r -> {
-                              Image image = null;
-                              try { image = r.acquireLatestImage(); }
-                              catch (Exception ignored) {}
-                              finally { if (image != null) image.close(); }
-                          }, handler);
                           CountDownLatch opened = new CountDownLatch(1);
                           AtomicReference<CameraDevice> openedDevice = new AtomicReference<>();
                           manager.openCamera(cameraId, new CameraDevice.StateCallback() {
@@ -338,62 +317,35 @@ jobs:
                           if (!opened.await(8, TimeUnit.SECONDS) || openedDevice.get() == null) return "";
                           CameraDevice camera = openedDevice.get();
                           CountDownLatch configured = new CountDownLatch(1);
-                          camera.createCaptureSession(java.util.Arrays.asList(reader.getSurface(), previewReader.getSurface()),
+                          camera.createCaptureSession(java.util.Collections.singletonList(reader.getSurface()),
                               new CameraCaptureSession.StateCallback() {
                                   @Override public void onConfigured(CameraCaptureSession session) {
                                       sessionRef.set(session);
                                       try {
-                                          int selectedAf = CaptureRequest.CONTROL_AF_MODE_OFF;
+                                          CaptureRequest.Builder request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
+                                          request.addTarget(reader.getSurface());
+                                          request.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO);
                                           int[] afModes = chars.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
                                           if (afModes != null) {
-                                              for (int mode : afModes) {
-                                                  if (mode == CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) {
-                                                      selectedAf = mode;
-                                                      break;
-                                                  }
-                                              }
-                                              if (selectedAf == CaptureRequest.CONTROL_AF_MODE_OFF) {
-                                                  for (int mode : afModes) {
-                                                      if (mode == CaptureRequest.CONTROL_AF_MODE_AUTO) {
-                                                          selectedAf = mode;
-                                                          break;
-                                                      }
-                                                  }
+                                              for (int mode : afModes) if (mode == CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) {
+                                                  request.set(CaptureRequest.CONTROL_AF_MODE, mode); break;
                                               }
                                           }
-                                          final int afMode = selectedAf;
+                                          request.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
                                           Rect active = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
                                           Float maxZoom = chars.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
-                                          Rect crop = null;
                                           float z = Math.max(1f, requestedZoom);
                                           if (active != null && maxZoom != null && z > 1f) {
                                               z = Math.min(z, maxZoom);
                                               int cw = Math.max(2, (int)(active.width() / z));
                                               int ch = Math.max(2, (int)(active.height() / z));
                                               int left = active.centerX() - cw / 2, top = active.centerY() - ch / 2;
-                                              crop = new Rect(left, top, left + cw, top + ch);
+                                              request.set(CaptureRequest.SCALER_CROP_REGION, new Rect(left, top, left + cw, top + ch));
                                           }
-                                          final Rect sensorCrop = crop;
-                                          CaptureRequest.Builder preview = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-                                          preview.addTarget(previewReader.getSurface());
-                                          preview.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO);
-                                          preview.set(CaptureRequest.CONTROL_AF_MODE, afMode);
-                                          preview.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE);
-                                          preview.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
-                                          if (sensorCrop != null) preview.set(CaptureRequest.SCALER_CROP_REGION, sensorCrop);
-
-                                          java.util.concurrent.atomic.AtomicBoolean stillStarted = new java.util.concurrent.atomic.AtomicBoolean(false);
-                                          Runnable takeStill = () -> {
-                                              if (!stillStarted.compareAndSet(false, true)) return;
+                                          /* Allow continuous autofocus to settle before taking one still JPEG. */
+                                          handler.postDelayed(() -> {
                                               try {
-                                                  CaptureRequest.Builder still = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
-                                                  still.addTarget(reader.getSurface());
-                                                  still.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO);
-                                                  still.set(CaptureRequest.CONTROL_AF_MODE, afMode);
-                                                  still.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE);
-                                                  still.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
-                                                  if (sensorCrop != null) still.set(CaptureRequest.SCALER_CROP_REGION, sensorCrop);
-                                                  session.capture(still.build(), new CameraCaptureSession.CaptureCallback() {
+                                                  session.capture(request.build(), new CameraCaptureSession.CaptureCallback() {
                                                       @Override public void onCaptureFailed(CameraCaptureSession ss, CaptureRequest q, CaptureFailure failure) {
                                                           finished.countDown();
                                                       }
@@ -401,44 +353,7 @@ jobs:
                                               } catch (Exception captureError) {
                                                   finished.countDown();
                                               }
-                                          };
-
-                                          /* Keep a low-resolution YUV preview stream active so Camera2 3A/AF can actually converge. */
-                                          session.setRepeatingRequest(preview.build(), new CameraCaptureSession.CaptureCallback() {
-                                              @Override public void onCaptureCompleted(CameraCaptureSession ss, CaptureRequest q, TotalCaptureResult result) {
-                                                  Integer afState = result.get(CaptureResult.CONTROL_AF_STATE);
-                                                  if (afState != null && (
-                                                      afState == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED ||
-                                                      afState == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED ||
-                                                      afState == CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED)) {
-                                                      takeStill.run();
-                                                  }
-                                              }
-                                          }, handler);
-
-                                          if (afMode == CaptureRequest.CONTROL_AF_MODE_AUTO ||
-                                              afMode == CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) {
-                                              CaptureRequest.Builder trigger = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-                                              trigger.addTarget(previewReader.getSurface());
-                                              trigger.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO);
-                                              trigger.set(CaptureRequest.CONTROL_AF_MODE, afMode);
-                                              trigger.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START);
-                                              trigger.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
-                                              if (sensorCrop != null) trigger.set(CaptureRequest.SCALER_CROP_REGION, sensorCrop);
-                                              session.capture(trigger.build(), new CameraCaptureSession.CaptureCallback() {
-                                                  @Override public void onCaptureCompleted(CameraCaptureSession ss, CaptureRequest q, TotalCaptureResult result) {
-                                                      /* The repeating preview callback waits for a real AF state before capture. */
-                                                  }
-                                                  @Override public void onCaptureFailed(CameraCaptureSession ss, CaptureRequest q, CaptureFailure failure) {
-                                                      takeStill.run();
-                                                  }
-                                              }, handler);
-                                          } else {
-                                              /* Fixed-focus modules have no AF state to lock; use their supported focus mode. */
-                                              handler.postDelayed(takeStill, 250);
-                                          }
-                                          /* Never hang if a device does not report a terminal AF state. */
-                                          handler.postDelayed(takeStill, 4500);
+                                          }, 900);
                                       } catch (Exception e) {
                                           while (finished.getCount() > 0) finished.countDown();
                                       }
@@ -458,7 +373,6 @@ jobs:
                           try { CameraCaptureSession session = sessionRef.get(); if (session != null) session.close(); } catch (Exception ignored) {}
                           try { CameraDevice device = deviceRef.get(); if (device != null) device.close(); } catch (Exception ignored) {}
                           try { ImageReader reader = readerRef.get(); if (reader != null) reader.close(); } catch (Exception ignored) {}
-                          try { ImageReader previewReader = previewReaderRef.get(); if (previewReader != null) previewReader.close(); } catch (Exception ignored) {}
                           thread.quitSafely();
                       }
                   }
