@@ -222,7 +222,29 @@ async function setExp(val){
 }
 async function oneFrame(t,z,out,how){
   var b=null;
-  if(ic&&photoOK){try{b=await createImageBitmap(await ic.takePhoto());how.m='ক্যামেরার হাই-রেজোলিউশন ফটো'}catch(e){b=null;photoOK=false}}
+  if(NATIVE&&facing==='environment'){
+    try{
+      var cams=nativeLensList().filter(function(x){return isFinite(+x.eq)});
+      var candidates=cams.filter(function(x){return zoom===0.5?+x.eq<19:(+x.eq>=19&&+x.eq<=38)});
+      candidates.sort(function(a,b){return zoom===0.5?(+a.eq)-(+b.eq):Math.abs(+a.eq-26)-Math.abs(+b.eq-26)});
+      if(!candidates.length)throw new Error('matching Camera2 lens unavailable');
+      var was=!!stream;
+      if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null;track=null;ic=null}
+      var encoded=ZC.capture(String(candidates[0].id),zoom===0.5?1:zoom);
+      if(!encoded)throw new Error('Camera2 still capture failed');
+      b=await createImageBitmap(await (await fetch('data:image/jpeg;base64,'+encoded)).blob());
+      how.m='Native Camera2 JPEG · '+candidates[0].eq.toFixed(1)+'mm eq';
+      if(was){await start()}
+    }catch(nativeError){
+      if(!stream)try{await start()}catch(ignore){}
+      if(!stream)throw nativeError;
+      if(v.requestVideoFrameCallback)await new Promise(function(r){v.requestVideoFrameCallback(r)});else await sleep(100);
+      b=await createImageBitmap(v);how.m='Preview fallback (Camera2 unavailable)';
+    }
+  }else if(ic&&photoOK){
+    try{b=await createImageBitmap(await ic.takePhoto());how.m='ক্যামেরার হাই-রেজোলিউশন ফটো'}
+    catch(e){b=null;photoOK=false}
+  }
   if(!b){
     if(v.requestVideoFrameCallback)await new Promise(function(r){v.requestVideoFrameCallback(r)});else await sleep(90);
     b=await createImageBitmap(v);how.m='ভিডিও ফ্রেম';
@@ -238,8 +260,8 @@ async function shoot(){
   busy=true;$('#snap').disabled=true;
   var vf=$('#vf');vf.classList.remove('fl');void vf.offsetWidth;vf.classList.add('fl');
   var z=hardwareZoomActive?1:(zoom===0.5?1:zoom),out=[],how={m:hardwareZoomActive?'ক্যামেরার হার্ডওয়্যার জুম':'ডিজিটাল ক্রপ'},ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
-  var n=S.mq===0?1:(S.mq===1?2:3);
-  if(S.hdr===2&&ec){lo=Math.max(ec.min,-2);hi=Math.min(ec.max,2);hdr=(lo<=-.9&&hi>=.9)}
+  var n=(NATIVE&&facing==='environment')?1:(S.mq===0?1:(S.mq===1?2:3));
+  if(!(NATIVE&&facing==='environment')&&S.hdr===2&&ec){lo=Math.max(ec.min,-2);hi=Math.min(ec.max,2);hdr=(lo<=-.9&&hi>=.9)}
   try{
     msg('ছবি তোলা হচ্ছে — স্থির রাখুন…');
     if(hdr)await setExp(0);
