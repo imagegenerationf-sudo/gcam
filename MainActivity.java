@@ -14,6 +14,23 @@ import android.provider.MediaStore;
 import android.util.Base64;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
+import android.graphics.ImageFormat;
+import android.hardware.camera2.CameraAccessException;
+import android.hardware.camera2.CameraCaptureSession;
+import android.hardware.camera2.CameraDevice;
+import android.hardware.camera2.CaptureRequest;
+import android.media.Image;
+import android.media.ImageReader;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.view.Surface;
+import android.util.Size;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import android.util.SizeF;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -161,6 +178,111 @@ public class MainActivity extends Activity {
                 return a.toString();
             } catch (Exception e) {
                 return "[]";
+            }
+        }
+
+
+        // Captures one full-resolution JPEG through Camera2. The WebView preview
+        // must be stopped before calling this method so Camera2 can own the device.
+        @JavascriptInterface
+        public String capture() {
+            if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return "";
+            final CameraManager manager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+            final HandlerThread thread = new HandlerThread("ZoomCam-Camera2");
+            thread.start();
+            final Handler handler = new Handler(thread.getLooper());
+            final CountDownLatch done = new CountDownLatch(1);
+            final AtomicReference<byte[]> jpeg = new AtomicReference<>();
+            final AtomicReference<CameraDevice> deviceRef = new AtomicReference<>();
+            final AtomicReference<CameraCaptureSession> sessionRef = new AtomicReference<>();
+            final AtomicReference<ImageReader> readerRef = new AtomicReference<>();
+            try {
+                String selected = null;
+                double best = Double.MAX_VALUE;
+                for (String id : manager.getCameraIdList()) {
+                    CameraCharacteristics cc = manager.getCameraCharacteristics(id);
+                    Integer facing = cc.get(CameraCharacteristics.LENS_FACING);
+                    if (facing == null || facing != CameraCharacteristics.LENS_FACING_BACK) continue;
+                    float[] focal = cc.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+                    SizeF physical = cc.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+                    if (focal == null || focal.length == 0 || physical == null) continue;
+                    double diagonal = Math.sqrt(physical.getWidth()*physical.getWidth()+physical.getHeight()*physical.getHeight());
+                    double eq = focal[0] * 43.27 / diagonal;
+                    // Prefer the main rear module (roughly 24-30mm equivalent).
+                    double score = (eq >= 19 && eq <= 38) ? Math.abs(eq-26) : 100+Math.abs(eq-26);
+                    if (score < best) { best=score; selected=id; }
+                }
+                if (selected == null) return "";
+                final CameraCharacteristics chars = manager.getCameraCharacteristics(selected);
+                android.hardware.camera2.params.StreamConfigurationMap map =
+                    chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+                if (map == null) return "";
+                Size[] sizes = map.getOutputSizes(ImageFormat.JPEG);
+                if (sizes == null || sizes.length == 0) return "";
+                Arrays.sort(sizes, new Comparator<Size>() {
+                    @Override public int compare(Size a, Size b) {
+                        long aa=(long)a.getWidth()*a.getHeight(), bb=(long)b.getWidth()*b.getHeight();
+                        return Long.compare(bb, aa);
+                    }
+                });
+                Size chosen = sizes[0];
+                final ImageReader reader = ImageReader.newInstance(chosen.getWidth(), chosen.getHeight(), ImageFormat.JPEG, 2);
+                readerRef.set(reader);
+                reader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
+                    @Override public void onImageAvailable(ImageReader source) {
+                        Image image = null;
+                        try {
+                            image = source.acquireNextImage();
+                            if (image != null) {
+                                java.nio.ByteBuffer buffer = image.getPlanes()[0].getBuffer();
+                                byte[] data = new byte[buffer.remaining()];
+                                buffer.get(data);
+                                jpeg.set(data);
+                            }
+                        } catch (Exception ignored) {
+                        } finally {
+                            if (image != null) image.close();
+                            done.countDown();
+                        }
+                    }
+                }, handler);
+                manager.openCamera(selected, new CameraDevice.StateCallback() {
+                    @Override public void onOpened(CameraDevice camera) {
+                        deviceRef.set(camera);
+                        try {
+                            camera.createCaptureSession(Collections.singletonList(reader.getSurface()),
+                                new CameraCaptureSession.StateCallback() {
+                                    @Override public void onConfigured(CameraCaptureSession session) {
+                                        sessionRef.set(session);
+                                        try {
+                                            CaptureRequest.Builder request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
+                                            request.addTarget(reader.getSurface());
+                                            request.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
+                                            Integer orientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION);
+                                            if (orientation != null) request.set(CaptureRequest.JPEG_ORIENTATION, orientation);
+                                            session.capture(request.build(), new CameraCaptureSession.CaptureCallback() {}, handler);
+                                        } catch (Exception e) { done.countDown(); }
+                                    }
+                                    @Override public void onConfigureFailed(CameraCaptureSession session) { done.countDown(); }
+                                }, handler);
+                        } catch (Exception e) { done.countDown(); }
+                    }
+                    @Override public void onDisconnected(CameraDevice camera) { camera.close(); done.countDown(); }
+                    @Override public void onError(CameraDevice camera, int error) { camera.close(); done.countDown(); }
+                }, handler);
+                if (!done.await(18, TimeUnit.SECONDS)) return "";
+                byte[] data = jpeg.get();
+                return data == null ? "" : Base64.encodeToString(data, Base64.NO_WRAP);
+            } catch (Exception e) {
+                return "";
+            } finally {
+                CameraCaptureSession session = sessionRef.get();
+                if (session != null) try { session.close(); } catch (Exception ignored) {}
+                CameraDevice device = deviceRef.get();
+                if (device != null) try { device.close(); } catch (Exception ignored) {}
+                ImageReader reader = readerRef.get();
+                if (reader != null) try { reader.close(); } catch (Exception ignored) {}
+                handler.post(new Runnable() { @Override public void run() { thread.quitSafely(); } });
             }
         }
 
