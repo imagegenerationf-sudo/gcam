@@ -109,9 +109,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 var $=function(s){return document.querySelector(s)};
 var NATIVE=!!window.ZC;
 var v=$('#v'),zoom=1,facing='environment',stream=null,track=null,ic=null,caps={},busy=false,cur=null,photoSet,photoOK=true,pend=0,qp=Promise.resolve(),okT=null,gerr='',lensDevices={main:null,wide:null},lensWarning='';
-var S={sh:60,fs:60,fsOn:1,bl:65,mq:1,as:1,hdr:1,pt:1,full:1};
-try{var sv=JSON.parse(localStorage.getItem('zc3'));if(sv)for(var kk in sv)S[kk]=sv[kk]}catch(e){}
-function store(){try{localStorage.setItem('zc3',JSON.stringify(S))}catch(e){}}
+var S={sh:28,fs:18,fsOn:0,bl:65,mq:2,as:1,hdr:0,pt:1,full:1};
+try{var sv=JSON.parse(localStorage.getItem('zc4'));if(sv)for(var kk in sv)S[kk]=sv[kk]}catch(e){}
+function store(){try{localStorage.setItem('zc4',JSON.stringify(S))}catch(e){}}
 function msg(t){$('#msg').textContent=t}
 function mk(w,h){var c=document.createElement('canvas');c.width=w;c.height=h;return c}
 var sleep=function(ms){return new Promise(function(r){setTimeout(r,ms)})};
@@ -139,6 +139,12 @@ syncUI();
   var b=document.createElement('button');b.className='z';b.textContent=z+'x';
   b.onclick=function(){if(zoom===z)return;zoom=z;setZoom();if(facing==='environment')start()};$('#zb').appendChild(b);
 });
+async function tuneCameraTrack(){
+  if(!track||!caps)return;
+  var adv={},keys=['focusMode','exposureMode','whiteBalanceMode'];
+  keys.forEach(function(k){if(Array.isArray(caps[k])&&caps[k].indexOf('continuous')>=0)adv[k]='continuous'});
+  if(Object.keys(adv).length){try{await track.applyConstraints({advanced:[adv]})}catch(e){}}
+}
 function setZoom(){
   v.style.transform='scale('+(zoom===0.5?1:zoom)+')';
   [].forEach.call(document.querySelectorAll('.z'),function(b){b.setAttribute('aria-pressed',parseFloat(b.textContent)===zoom)});
@@ -184,6 +190,7 @@ async function start(){
     v.srcObject=stream;track=stream.getVideoTracks()[0];
     try{caps=track.getCapabilities()||{}}catch(e){caps={}}
     ic=window.ImageCapture?new ImageCapture(track):null;photoOK=!!ic;photoSet=undefined;
+    await tuneCameraTrack();
     if(ic){
       try{var pc=await ic.getPhotoCapabilities();if(pc.imageWidth&&pc.imageHeight)photoSet={imageWidth:pc.imageWidth.max,imageHeight:pc.imageHeight.max}}catch(e){}
     }else if(caps.width&&caps.height&&caps.width.max>1920){
@@ -220,7 +227,7 @@ async function shoot(){
   busy=true;$('#snap').disabled=true;
   var vf=$('#vf');vf.classList.remove('fl');void vf.offsetWidth;vf.classList.add('fl');
   var z=zoom===0.5?1:zoom,out=[],how={m:''},ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
-  var n=S.mq===0?1:(S.mq===1?(z>=2?3:1):(z>=2?5:2));
+  var n=S.mq===0?1:(S.mq===1?(z>=2?3:1):(z>=2?5:3));
   if(S.hdr===2&&ec){lo=Math.max(ec.min,-2);hi=Math.min(ec.max,2);hdr=(lo<=-.9&&hi>=.9)}
   try{
     msg('ছবি তোলা হচ্ছে — স্থির রাখুন…');
@@ -543,12 +550,12 @@ async function render(fr,z,how){
   var lo=mk(sw,sh),lx=lo.getContext('2d');lx.imageSmoothingQuality='high';lx.drawImage(c,0,0,sw,sh);
   var ok=false;
   try{
-    ok=enhance(c,{lo:lo,sk:skinMap(c,mc,sw,sh),step:Math.max(1,z*.7),sr:Math.min(.22,.05+.035*z),sh:S.sh/100*1.6,fs:S.fsOn?S.fs/100*.9:0,hd:S.hdr>0?.8:0});
+    ok=enhance(c,{lo:lo,sk:skinMap(c,mc,sw,sh),step:Math.max(1,z*.7),sr:Math.min(.15,.055+.02*z),sh:S.sh/100*.85,fs:S.fsOn?S.fs/100*.55:0,hd:S.hdr===2?.55:0});
   }catch(e){ok=false;gerr=String(e.message||e).slice(0,60)}
   info.gpu=ok?' · GPU এনহান্স':' · এনহান্স হয়নি ('+gerr+')';
   await sleep(10);
   if(S.pt)softBg(c,mc,info);
-  var blob=await new Promise(function(r){c.toBlob(r,'image/jpeg',.93)});
+  var blob=await new Promise(function(r){c.toBlob(r,'image/jpeg',.98)});
   var d=new Date(),name='ZoomCam_'+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+'_'+pad(d.getHours())+pad(d.getMinutes())+pad(d.getSeconds())+'.jpg';
   var text='জুম '+z+'x · আউটপুট '+c.width+'×'+c.height+' ('+(c.width*c.height/1e6).toFixed(1)+'MP) · মূল '+W+'×'+H+' ('+how+') · ফ্রেম মেশানো: '+mergedN+info.hdr+info.gpu+info.bg;
   var rec={name:name,time:+d,info:text,thumb:await thumbOf(c)};
