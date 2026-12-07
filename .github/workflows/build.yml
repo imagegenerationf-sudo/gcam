@@ -263,7 +263,7 @@ jobs:
                       HandlerThread thread = new HandlerThread("ZoomCam-Camera2");
                       thread.start();
                       Handler handler = new Handler(thread.getLooper());
-                      final int frameCount = 1;
+                      final int frameCount = 3;
                       CountDownLatch finished = new CountDownLatch(frameCount);
                       AtomicReference<JSONArray> frames = new AtomicReference<>(new JSONArray());
                       AtomicInteger received = new AtomicInteger(0);
@@ -345,7 +345,7 @@ jobs:
                                           /* Allow continuous autofocus to settle before taking one still JPEG. */
                                           handler.postDelayed(() -> {
                                               try {
-                                                  session.capture(request.build(), new CameraCaptureSession.CaptureCallback() {
+                                                  session.captureBurst(java.util.Collections.nCopies(frameCount, request.build()), new CameraCaptureSession.CaptureCallback() {
                                                       @Override public void onCaptureFailed(CameraCaptureSession ss, CaptureRequest q, CaptureFailure failure) {
                                                           finished.countDown();
                                                       }
