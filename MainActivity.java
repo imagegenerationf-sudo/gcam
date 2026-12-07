@@ -25,6 +25,10 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.io.ByteArrayOutputStream;
+import java.io.FileInputStream;
+import java.nio.MappedByteBuffer;
+import java.nio.channels.FileChannel;
+import android.content.res.AssetFileDescriptor;
 import java.util.ArrayList;
 import java.util.List;
 import android.hardware.camera2.CameraAccessException;
@@ -358,23 +362,29 @@ public class MainActivity extends Activity {
             int ow = original.getWidth(), oh = original.getHeight();
             // Cap the AI input to one megapixel to keep the 4x output within
             // a practical memory budget on mid-range phones.
-            double factor = Math.min(1.0, Math.sqrt(1000000.0 / ((double)ow * oh)));
-            int w = Math.max(128, ((int)Math.round(ow * factor) / 128) * 128);
-            int h = Math.max(128, ((int)Math.round(oh * factor) / 128) * 128);
+            double factor = Math.min(1.0, Math.sqrt(550000.0 / ((double)ow * oh)));
+            int contentW = Math.max(1, (int)Math.round(ow * factor));
+            int contentH = Math.max(1, (int)Math.round(oh * factor));
+            int w = Math.max(128, ((contentW + 127) / 128) * 128);
+            int h = Math.max(128, ((contentH + 127) / 128) * 128);
             Bitmap input = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             Canvas inputCanvas = new Canvas(input);
             Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
-            inputCanvas.drawBitmap(original, null, new Rect(0, 0, w, h), paint);
+            inputCanvas.drawBitmap(original, null, new Rect(0, 0, contentW, contentH), paint);
             if (w != ow || h != oh) original.recycle();
 
             Interpreter.Options options = new Interpreter.Options();
             options.setNumThreads(2);
-            Interpreter interpreter = new Interpreter(getAssets().openFd("Real-ESRGAN-General-x4v3.tflite"), options);
+            AssetFileDescriptor afd = getAssets().openFd("Real-ESRGAN-General-x4v3.tflite");
+            FileInputStream modelStream = new FileInputStream(afd.getFileDescriptor());
+            FileChannel modelChannel = modelStream.getChannel();
+            MappedByteBuffer modelBuffer = modelChannel.map(FileChannel.MapMode.READ_ONLY, afd.getStartOffset(), afd.getDeclaredLength());
+            Interpreter interpreter = new Interpreter(modelBuffer, options);
             try {
                 int[] inShape = interpreter.getInputTensor(0).shape();
                 int[] outShape = interpreter.getOutputTensor(0).shape();
                 if (inShape.length != 4 || inShape[1] != 128 || inShape[2] != 128 || inShape[3] != 3 ||
-                    outShape.length != 4 || outShape[1] != 512 || outShape[2] != 512 || outShape[3] != 3) {
+                    outShape.length != 4 || outShape[1] != 3 || outShape[2] != 512 || outShape[3] != 512) {
                     throw new IllegalStateException("Unsupported Real-ESRGAN tensor shape");
                 }
                 Bitmap output = Bitmap.createBitmap(w * 4, h * 4, Bitmap.Config.ARGB_8888);
@@ -406,9 +416,9 @@ public class MainActivity extends Activity {
                         // Qualcomm's exported model uses NCHW output: [1,3,512,512].
                         int plane = 512 * 512;
                         for (int q = 0; q < plane; q++) {
-                            int r = Math.max(0, Math.min(255, Math.round(values.get(q * 3) * 255f)));
-                            int g = Math.max(0, Math.min(255, Math.round(values.get(q * 3 + 1) * 255f)));
-                            int b = Math.max(0, Math.min(255, Math.round(values.get(q * 3 + 2) * 255f)));
+                            int r = Math.max(0, Math.min(255, Math.round(values.get(q) * 255f)));
+                            int g = Math.max(0, Math.min(255, Math.round(values.get(plane + q) * 255f)));
+                            int b = Math.max(0, Math.min(255, Math.round(values.get(2 * plane + q) * 255f)));
                             rgb[q] = 0xff000000 | (r << 16) | (g << 8) | b;
                         }
                         Bitmap tileBitmap = Bitmap.createBitmap(rgb, 512, 512, Bitmap.Config.ARGB_8888);
@@ -423,9 +433,15 @@ public class MainActivity extends Activity {
                     }
                 }
                 input.recycle();
+                if (contentW != w || contentH != h) {
+                    Bitmap cropped = Bitmap.createBitmap(output, 0, 0, contentW * 4, contentH * 4);
+                    output.recycle();
+                    return cropped;
+                }
                 return output;
             } finally {
                 interpreter.close();
+                try { modelChannel.close(); modelStream.close(); afd.close(); } catch (Exception ignored) {}
             }
         }
 
