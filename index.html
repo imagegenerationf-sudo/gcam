@@ -234,7 +234,7 @@ async function oneFrame(t,z,out,how){
       if(!encoded)throw new Error('Camera2 burst capture failed');
       var burst=JSON.parse(encoded);
       if(!Array.isArray(burst)||!burst.length)throw new Error('Camera2 still capture empty');
-      /* Stable mode: one native full-resolution JPEG, no frame blending. */
+      /* Diagnostic-safe path: use exactly one native JPEG. */
       var bb=await createImageBitmap(await (await fetch('data:image/jpeg;base64,'+burst[0])).blob());
       var bw=bb.width,bh=bb.height,cropZoom=zoom===0.5?1:zoom,bcw=Math.max(1,Math.round(bw/cropZoom)),bch=Math.max(1,Math.round(bh/cropZoom)),bc=mk(bcw,bch);
       bc.getContext('2d').drawImage(bb,(bw-bcw)/2,(bh-bch)/2,bcw,bch,0,0,bcw,bch);
@@ -331,7 +331,9 @@ function shift(a,b,gw,gh,R){
 var mergedN=1;
 function merge(fr,ow,oh){
   var N=fr.filter(function(o){return o.t===0}),sc=N.map(function(o){return sharp(o.c)}),bi=sc.indexOf(Math.max.apply(null,sc)),ref=N[bi].c;
-  /* Stable single-frame output: avoid misregistration, ghosting and softness. */
+  /* Burst frames are not yet reliably registered on-device. Select the sharpest
+     exposure instead of blending misaligned frames and creating ghost images. */
+  N=[ref];sc=[sc[bi]];
   var cw=ref.width,ch=ref.height,gw=256,gh=Math.max(96,Math.round(256*ch/cw)),ga=gray(ref,gw,gh);
   var srScale=1;
   var outW=Math.max(1,Math.round(ow*srScale)),outH=Math.max(1,Math.round(oh*srScale));
@@ -610,17 +612,16 @@ async function render(fr,z,how){
   if(S.hdr===2&&m.dark&&m.bright){fuse2(c,m.dark,m.bright);info.hdr=' · HDR প্রো'}
   else if(S.hdr>0)info.hdr=' · HDR অটো';
   m.dark=null;m.bright=null;
-  /* AI enhancement temporarily disabled until native image sharpness is verified. */
+  /* Diagnostic pass: AI reconstruction disabled until the camera JPEG is confirmed clean. */
+  await sleep(10);
   var mc=null;
   if(S.pt||S.fsOn){try{mc=refine(await personMask(c),c)}catch(e){mc=null}}
-  if(S.fsOn){
-    try{var lo=mk(c.width,c.height),lx=lo.getContext('2d');lx.filter='blur(2px)';lx.drawImage(c,0,0);enhance(c,{lo:lo,sk:skinMap(c,mc,Math.min(640,c.width),Math.max(1,Math.round(Math.min(640,c.width)*c.height/c.width))),step:1,sr:0.08,sh:S.sh/100*.45,fs:S.fs/100*.25,hd:0});info.gpu=' · GPU detail enhancement'}
-    catch(gpuError){info.gpu=' · GPU enhancement skipped'}
-  }
+  /* Diagnostic pass: no GPU sharpening, face segmentation, or portrait compositing. */
+  info.gpu=' · Processing bypassed';
   await sleep(10);
   var blob=await new Promise(function(r){c.toBlob(r,'image/jpeg',.98)});
   var d=new Date(),name='ZoomCam_'+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+'_'+pad(d.getHours())+pad(d.getMinutes())+pad(d.getSeconds())+'.jpg';
-  var text='জুম '+(z===1?zoom:z)+'x'+(hardwareZoomActive?' · হার্ডওয়্যার জুম':' · হাই-রেজোলিউশন ক্রপ')+' · আউটপুট '+c.width+'×'+c.height+' ('+(c.width*c.height/1e6).toFixed(1)+'MP) · সেন্সর ফ্রেম '+sourceW+'×'+sourceH+' → ক্রপ '+W+'×'+H+' ('+how+') · অ্যালাইন/ফিউজ ফ্রেম: '+mergedN+' · Single-frame capture (stable)'+info.hdr+info.ai+info.gpu+info.bg;
+  var text='জুম '+(z===1?zoom:z)+'x'+(hardwareZoomActive?' · হার্ডওয়্যার জুম':' · হাই-রেজোলিউশন ক্রপ')+' · আউটপুট '+c.width+'×'+c.height+' ('+(c.width*c.height/1e6).toFixed(1)+'MP) · সেন্সর ফ্রেম '+sourceW+'×'+sourceH+' → ক্রপ '+W+'×'+H+' ('+how+') · অ্যালাইন/ফিউজ ফ্রেম: '+mergedN+' · Single-frame sharpest exposure'+info.hdr+info.ai+info.gpu+info.bg;
   var rec={name:name,time:+d,info:text,thumb:await thumbOf(c)};
   if(S.as||NATIVE){
     if(NATIVE){var id=await nativeSave(blob,name);if(id){rec.mid=id;rec.info+=' · গ্যালারিতে সেভ (Pictures/ZoomCam)'}else{rec.blob=blob;rec.info+=' · গ্যালারিতে সেভ হয়নি'}}
