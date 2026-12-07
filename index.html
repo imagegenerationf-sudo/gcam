@@ -593,9 +593,10 @@ async function aiDetailReconstruct(source){
       }
       aiGpu=await WebSR.initWebGPU();
       if(!aiGpu)throw new Error('WebGPU unavailable');
-      aiWeights=await (await fetch(MP+'cnn-2x-l-rl.json')).json();
+      var weightBuffer=await (await fetch(MP+'websr-cnn-s.bin')).arrayBuffer();
+      aiWeights=WebSR.parseBinaryWeights(weightBuffer);
       aiCanvas=mk(1,1);
-      aiEngine=new WebSR({canvas:aiCanvas,weights:aiWeights,network_name:'anime4k/cnn-2x-l',gpu:aiGpu});
+      aiEngine=new WebSR({canvas:aiCanvas,weights:aiWeights,network_name:'websr/cnn-s',gpu:aiGpu});
       return true;
     })().catch(function(e){aiLoadPromise=null;throw e});
   }
