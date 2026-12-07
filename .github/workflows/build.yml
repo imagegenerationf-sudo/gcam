@@ -263,7 +263,7 @@ jobs:
                       HandlerThread thread = new HandlerThread("ZoomCam-Camera2");
                       thread.start();
                       Handler handler = new Handler(thread.getLooper());
-                      final int frameCount = 3;
+                      final int frameCount = 1;
                       CountDownLatch finished = new CountDownLatch(frameCount);
                       AtomicReference<JSONArray> frames = new AtomicReference<>(new JSONArray());
                       AtomicInteger received = new AtomicInteger(0);
@@ -342,13 +342,18 @@ jobs:
                                               int left = active.centerX() - cw / 2, top = active.centerY() - ch / 2;
                                               request.set(CaptureRequest.SCALER_CROP_REGION, new Rect(left, top, left + cw, top + ch));
                                           }
-                                          java.util.ArrayList<CaptureRequest> burst = new java.util.ArrayList<>();
-                                          for (int i = 0; i < frameCount; i++) burst.add(request.build());
-                                          session.captureBurst(burst, new CameraCaptureSession.CaptureCallback() {
-                                              @Override public void onCaptureFailed(CameraCaptureSession ss, CaptureRequest q, CaptureFailure failure) {
+                                          /* Allow continuous autofocus to settle before taking one still JPEG. */
+                                          handler.postDelayed(() -> {
+                                              try {
+                                                  session.capture(request.build(), new CameraCaptureSession.CaptureCallback() {
+                                                      @Override public void onCaptureFailed(CameraCaptureSession ss, CaptureRequest q, CaptureFailure failure) {
+                                                          finished.countDown();
+                                                      }
+                                                  }, handler);
+                                              } catch (Exception captureError) {
                                                   finished.countDown();
                                               }
-                                          }, handler);
+                                          }, 900);
                                       } catch (Exception e) {
                                           while (finished.getCount() > 0) finished.countDown();
                                       }
