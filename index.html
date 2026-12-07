@@ -108,7 +108,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 <script>
 var $=function(s){return document.querySelector(s)};
 var NATIVE=!!window.ZC;
-var v=$('#v'),zoom=1,facing='environment',stream=null,track=null,ic=null,caps={},busy=false,cur=null,photoSet,photoOK=true,pend=0,qp=Promise.resolve(),okT=null,gerr='',lensDevices={main:null,wide:null},lensWarning='';
+var v=$('#v'),zoom=1,facing='environment',stream=null,track=null,ic=null,caps={},busy=false,cur=null,photoSet,photoOK=true,pend=0,qp=Promise.resolve(),okT=null,gerr='',lensDevices={main:null,wide:null},lensWarning='',hardwareZoomActive=false;
 var S={sh:28,fs:18,fsOn:0,bl:65,mq:2,as:1,hdr:0,pt:1,full:1};
 try{var sv=JSON.parse(localStorage.getItem('zc4'));if(sv)for(var kk in sv)S[kk]=sv[kk]}catch(e){}
 function store(){try{localStorage.setItem('zc4',JSON.stringify(S))}catch(e){}}
@@ -137,7 +137,7 @@ syncUI();
 /* ---------- জুম ও ভিউফাইন্ডার ---------- */
 [0.5,1,2,3,4].forEach(function(z){
   var b=document.createElement('button');b.className='z';b.textContent=z+'x';
-  b.onclick=function(){if(zoom===z)return;zoom=z;setZoom();if(facing==='environment')start()};$('#zb').appendChild(b);
+  b.onclick=function(){if(zoom===z)return;zoom=z;setZoom();applyHardwareZoom()};$('#zb').appendChild(b);
 });
 async function tuneCameraTrack(){
   if(!track||!caps)return;
@@ -145,8 +145,19 @@ async function tuneCameraTrack(){
   keys.forEach(function(k){if(Array.isArray(caps[k])&&caps[k].indexOf('continuous')>=0)adv[k]='continuous'});
   if(Object.keys(adv).length){try{await track.applyConstraints({advanced:[adv]})}catch(e){}}
 }
+async function applyHardwareZoom(){
+  hardwareZoomActive=false;
+  if(!track||facing!=='environment'||zoom===0.5||!caps.zoom)return;
+  var zc=caps.zoom;
+  if(zoom<zc.min||zoom>zc.max)return;
+  try{
+    await track.applyConstraints({advanced:[{zoom:zoom}]});
+    var actual=track.getSettings?track.getSettings().zoom:null;
+    hardwareZoomActive=actual==null?true:Math.abs(actual-zoom)<.08;
+  }catch(e){hardwareZoomActive=false}
+}
 function setZoom(){
-  v.style.transform='scale('+(zoom===0.5?1:zoom)+')';
+  v.style.transform='scale('+(zoom===0.5||hardwareZoomActive?1:zoom)+')';
   [].forEach.call(document.querySelectorAll('.z'),function(b){b.setAttribute('aria-pressed',parseFloat(b.textContent)===zoom)});
 }
 function nativeLensList(){
@@ -177,11 +188,11 @@ addEventListener('resize',fit);
 async function start(){
   if(stream)stream.getTracks().forEach(function(t){t.stop()});
   try{
-    var constraints={facingMode:facing,width:{ideal:1280},height:{ideal:960}};
+    var constraints={facingMode:facing,width:{ideal:1920},height:{ideal:1440}};
     if(facing==='environment'){
       await resolveLensDevices();
       var selected=zoom===0.5?lensDevices.wide:lensDevices.main;
-      if(selected&&selected.deviceId)constraints={deviceId:{exact:selected.deviceId},width:{ideal:1280},height:{ideal:960}};
+      if(selected&&selected.deviceId)constraints={deviceId:{exact:selected.deviceId},width:{ideal:1920},height:{ideal:1440}};
       else if(zoom===0.5){
         lensWarning='এই ডিভাইসে আলাদা Ultra-Wide লেন্স ব্রাউজার থেকে পাওয়া যায়নি; 0.5x নিশ্চিতভাবে চালু করা যায়নি।';
       }else{lensWarning='Main camera device আলাদা করে শনাক্ত হয়নি; ফোনের default rear camera ব্যবহার হচ্ছে।'}
@@ -191,6 +202,7 @@ async function start(){
     try{caps=track.getCapabilities()||{}}catch(e){caps={}}
     ic=window.ImageCapture?new ImageCapture(track):null;photoOK=!!ic;photoSet=undefined;
     await tuneCameraTrack();
+    await applyHardwareZoom();
     if(ic){
       try{var pc=await ic.getPhotoCapabilities();if(pc.imageWidth&&pc.imageHeight)photoSet={imageWidth:pc.imageWidth.max,imageHeight:pc.imageHeight.max}}catch(e){}
     }else if(caps.width&&caps.height&&caps.width.max>1920){
@@ -216,8 +228,8 @@ async function oneFrame(t,z,out,how){
     if(v.requestVideoFrameCallback)await new Promise(function(r){v.requestVideoFrameCallback(r)});else await sleep(90);
     b=await createImageBitmap(v);how.m='ভিডিও ফ্রেম';
   }
-  var W=b.width,H=b.height,cw=Math.round(W/z),ch=Math.round(H/z),c=mk(cw,ch);
-  c.getContext('2d').drawImage(b,(W-cw)/2,(H-ch)/2,cw,ch,0,0,cw,ch);
+  var W=b.width,H=b.height,cw=hardwareZoomActive?W:Math.round(W/z),ch=hardwareZoomActive?H:Math.round(H/z),c=mk(cw,ch);
+  c.getContext('2d').drawImage(b,hardwareZoomActive?0:(W-cw)/2,hardwareZoomActive?0:(H-ch)/2,cw,ch,0,0,cw,ch);
   if(b.close)b.close();
   out.push({c:c,t:t,W:W,H:H});
 }
@@ -226,7 +238,7 @@ async function shoot(){
   if(pend>=2){msg('আগের ছবিগুলো প্রসেস হচ্ছে, একটু অপেক্ষা করুন…');return}
   busy=true;$('#snap').disabled=true;
   var vf=$('#vf');vf.classList.remove('fl');void vf.offsetWidth;vf.classList.add('fl');
-  var z=zoom===0.5?1:zoom,out=[],how={m:''},ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
+  var z=hardwareZoomActive?1:(zoom===0.5?1:zoom),out=[],how={m:hardwareZoomActive?'ক্যামেরার হার্ডওয়্যার জুম':'ডিজিটাল ক্রপ'},ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
   var n=S.mq===0?1:(S.mq===1?(z>=2?3:1):(z>=2?5:3));
   if(S.hdr===2&&ec){lo=Math.max(ec.min,-2);hi=Math.min(ec.max,2);hdr=(lo<=-.9&&hi>=.9)}
   try{
@@ -557,7 +569,7 @@ async function render(fr,z,how){
   if(S.pt)softBg(c,mc,info);
   var blob=await new Promise(function(r){c.toBlob(r,'image/jpeg',.98)});
   var d=new Date(),name='ZoomCam_'+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+'_'+pad(d.getHours())+pad(d.getMinutes())+pad(d.getSeconds())+'.jpg';
-  var text='জুম '+z+'x · আউটপুট '+c.width+'×'+c.height+' ('+(c.width*c.height/1e6).toFixed(1)+'MP) · মূল '+W+'×'+H+' ('+how+') · ফ্রেম মেশানো: '+mergedN+info.hdr+info.gpu+info.bg;
+  var text='জুম '+(z===1?zoom:z)+'x'+(hardwareZoomActive?' · হার্ডওয়্যার জুম':' · ডিজিটাল ক্রপ')+' · আউটপুট '+c.width+'×'+c.height+' ('+(c.width*c.height/1e6).toFixed(1)+'MP) · মূল '+W+'×'+H+' ('+how+') · ফ্রেম মেশানো: '+mergedN+info.hdr+info.gpu+info.bg;
   var rec={name:name,time:+d,info:text,thumb:await thumbOf(c)};
   if(S.as||NATIVE){
     if(NATIVE){var id=await nativeSave(blob,name);if(id){rec.mid=id;rec.info+=' · গ্যালারিতে সেভ (Pictures/ZoomCam)'}else{rec.blob=blob;rec.info+=' · গ্যালারিতে সেভ হয়নি'}}
