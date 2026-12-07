@@ -259,6 +259,7 @@ jobs:
 
                   @JavascriptInterface
                   public String capture(String cameraId, float requestedZoom) {
+                      if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return "";
                       HandlerThread thread = new HandlerThread("ZoomCam-Camera2");
                       thread.start();
                       Handler handler = new Handler(thread.getLooper());
