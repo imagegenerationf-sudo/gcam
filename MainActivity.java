@@ -85,7 +85,12 @@ public class MainActivity extends Activity {
             public void onPermissionRequest(final PermissionRequest r) {
                 runOnUiThread(new Runnable() {
                     public void run() {
-                        r.grant(r.getResources());
+                        // WebView camera access must never bypass Android's runtime permission.
+                        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                            r.grant(r.getResources());
+                        } else {
+                            r.deny();
+                        }
                     }
                 });
             }
