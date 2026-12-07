@@ -234,16 +234,13 @@ async function oneFrame(t,z,out,how){
       if(!encoded)throw new Error('Camera2 burst capture failed');
       var burst=JSON.parse(encoded);
       if(!Array.isArray(burst)||!burst.length)throw new Error('Camera2 still capture empty');
-      var cropZoom=zoom===0.5?1:zoom,decoded=[];
-      for(var fi=0;fi<burst.length;fi++){
-        var bb=await createImageBitmap(await (await fetch('data:image/jpeg;base64,'+burst[fi])).blob());
-        var bw=bb.width,bh=bb.height,bcw=Math.max(1,Math.round(bw/cropZoom)),bch=Math.max(1,Math.round(bh/cropZoom)),bc=mk(bcw,bch);
-        bc.getContext('2d').drawImage(bb,(bw-bcw)/2,(bh-bch)/2,bcw,bch,0,0,bcw,bch);
-        decoded.push({c:bc,t:0,W:bw,H:bh,sourceW:bw,sourceH:bh});
-        if(bb.close)bb.close();
-      }
-      decoded.forEach(function(frame){out.push(frame)});
-      how.m='Camera2 multi-frame capture · '+decoded.length+' frames · '+candidates[0].eq.toFixed(1)+'mm eq';
+      /* Stable mode: one native full-resolution JPEG, no frame blending. */
+      var bb=await createImageBitmap(await (await fetch('data:image/jpeg;base64,'+burst[0])).blob());
+      var bw=bb.width,bh=bb.height,cropZoom=zoom===0.5?1:zoom,bcw=Math.max(1,Math.round(bw/cropZoom)),bch=Math.max(1,Math.round(bh/cropZoom)),bc=mk(bcw,bch);
+      bc.getContext('2d').drawImage(bb,(bw-bcw)/2,(bh-bch)/2,bcw,bch,0,0,bcw,bch);
+      out.push({c:bc,t:0,W:bw,H:bh,sourceW:bw,sourceH:bh});
+      if(bb.close)bb.close();
+      how.m='Single Camera2 JPEG · '+candidates[0].eq.toFixed(1)+'mm eq';
       if(was){await start()}
       return;
     }catch(nativeError){
@@ -334,29 +331,14 @@ function shift(a,b,gw,gh,R){
 var mergedN=1;
 function merge(fr,ow,oh){
   var N=fr.filter(function(o){return o.t===0}),sc=N.map(function(o){return sharp(o.c)}),bi=sc.indexOf(Math.max.apply(null,sc)),ref=N[bi].c;
+  /* Stable single-frame output: avoid misregistration, ghosting and softness. */
   var cw=ref.width,ch=ref.height,gw=256,gh=Math.max(96,Math.round(256*ch/cw)),ga=gray(ref,gw,gh);
-  var srScale=1,accepted=[];
-  accepted.push({c:ref,dx:0,dy:0});
-  for(var ni=0;ni<N.length;ni++){
-    if(ni===bi||N[ni].c.width!==cw||N[ni].c.height!==ch)continue;
-    var ng=gray(N[ni].c,gw,gh),ns=shift(ga,ng,gw,gh,8);
-    /* Reject low-confidence alignment and large movement; never blend a ghost. */
-    if(!isFinite(ns.e)||ns.e>.16||Math.abs(ns.dx)>5||Math.abs(ns.dy)>5)continue;
-    accepted.push({c:N[ni].c,dx:-ns.dx*cw/gw,dy:-ns.dy*ch/gh});
-  }
+  var srScale=1;
   var outW=Math.max(1,Math.round(ow*srScale)),outH=Math.max(1,Math.round(oh*srScale));
   var base=mk(outW,outH),x=base.getContext('2d');
   x.imageSmoothingEnabled=true;x.imageSmoothingQuality='high';
   x.drawImage(ref,0,0,outW,outH);
-  if(accepted.length>1){
-    var tmp=mk(outW,outH),tx=tmp.getContext('2d');
-    for(var ai=0;ai<accepted.length;ai++){
-      tx.globalAlpha=1/accepted.length;
-      tx.drawImage(accepted[ai].c,accepted[ai].dx,accepted[ai].dy,outW,outH);
-    }
-    x.globalAlpha=1;x.drawImage(tmp,0,0);
-  }
-  mergedN=accepted.length;
+  mergedN=1;
   var res={base:base,dark:null,bright:null},mus={};
   if(srScale===1){
     [-1,1].forEach(function(t){
@@ -628,11 +610,7 @@ async function render(fr,z,how){
   if(S.hdr===2&&m.dark&&m.bright){fuse2(c,m.dark,m.bright);info.hdr=' · HDR প্রো'}
   else if(S.hdr>0)info.hdr=' · HDR অটো';
   m.dark=null;m.bright=null;
-  /* AI reconstruction is attempted only for 2x+ crops; original is retained on any model/GPU failure. */
-  if(z>=2&&Math.max(c.width,c.height)<=2048){
-    try{var aiOut=await aiDetailReconstruct(c);if(aiOut&&aiOut.width>=c.width&&aiOut.height>=c.height){c=aiOut;info.ai=' · AI Detail Reconstruction'}}
-    catch(aiError){info.ai=' · AI reconstruction unavailable; original retained'}
-  }
+  /* AI enhancement temporarily disabled until native image sharpness is verified. */
   var mc=null;
   if(S.pt||S.fsOn){try{mc=refine(await personMask(c),c)}catch(e){mc=null}}
   if(S.fsOn){
@@ -642,7 +620,7 @@ async function render(fr,z,how){
   await sleep(10);
   var blob=await new Promise(function(r){c.toBlob(r,'image/jpeg',.98)});
   var d=new Date(),name='ZoomCam_'+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+'_'+pad(d.getHours())+pad(d.getMinutes())+pad(d.getSeconds())+'.jpg';
-  var text='জুম '+(z===1?zoom:z)+'x'+(hardwareZoomActive?' · হার্ডওয়্যার জুম':' · হাই-রেজোলিউশন ক্রপ')+' · আউটপুট '+c.width+'×'+c.height+' ('+(c.width*c.height/1e6).toFixed(1)+'MP) · সেন্সর ফ্রেম '+sourceW+'×'+sourceH+' → ক্রপ '+W+'×'+H+' ('+how+') · অ্যালাইন/ফিউজ ফ্রেম: '+mergedN+' · Motion-rejected aligned multi-frame denoise'+info.hdr+info.ai+info.gpu+info.bg;
+  var text='জুম '+(z===1?zoom:z)+'x'+(hardwareZoomActive?' · হার্ডওয়্যার জুম':' · হাই-রেজোলিউশন ক্রপ')+' · আউটপুট '+c.width+'×'+c.height+' ('+(c.width*c.height/1e6).toFixed(1)+'MP) · সেন্সর ফ্রেম '+sourceW+'×'+sourceH+' → ক্রপ '+W+'×'+H+' ('+how+') · অ্যালাইন/ফিউজ ফ্রেম: '+mergedN+' · Single-frame capture (stable)'+info.hdr+info.ai+info.gpu+info.bg;
   var rec={name:name,time:+d,info:text,thumb:await thumbOf(c)};
   if(S.as||NATIVE){
     if(NATIVE){var id=await nativeSave(blob,name);if(id){rec.mid=id;rec.info+=' · গ্যালারিতে সেভ (Pictures/ZoomCam)'}else{rec.blob=blob;rec.info+=' · গ্যালারিতে সেভ হয়নি'}}
