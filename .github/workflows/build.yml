@@ -65,8 +65,10 @@ jobs:
                   targetCompatibility JavaVersion.VERSION_17
               }
           }
+          androidResources { noCompress += 'tflite' }
           dependencies {
               implementation 'androidx.webkit:webkit:1.11.0'
+              implementation 'org.tensorflow:tensorflow-lite:2.17.0'
           }
           EOF
           cat > android/app/src/main/AndroidManifest.xml <<'EOF'
@@ -113,6 +115,16 @@ jobs:
           cp package/selfie_segmentation.tflite "$DEST/"
           cp package/selfie_segmentation.binarypb "$DEST/"
           test -s "$DEST/selfie_segmentation.js"
+      - name: Real-ESRGAN AI model download and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          A="$GITHUB_WORKSPACE/android/app/src/main/assets"
+          MODEL_URL="https://huggingface.co/qualcomm/Real-ESRGAN-General-x4v3/resolve/cd6c94a652f125e9693a38d656b4d0e1176a4103/Real-ESRGAN-General-x4v3.tflite"
+          curl -fL --retry 3 "$MODEL_URL" -o "$A/Real-ESRGAN-General-x4v3.tflite"
+          echo "8a284b295049651c67ffdf35d4f365c1d702c13286836de2a33de76d5324146d  $A/Real-ESRGAN-General-x4v3.tflite" | sha256sum -c -
+          curl -fL --retry 3 "https://huggingface.co/qualcomm/Real-ESRGAN-General-x4v3/resolve/cd6c94a652f125e9693a38d656b4d0e1176a4103/DEPLOYMENT_MODEL_LICENSE.pdf" -o "$A/AI-MODEL-LICENSE.pdf"
+          test -s "$A/Real-ESRGAN-General-x4v3.tflite"
       - name: APK বানানো
         run: cd android && gradle assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
