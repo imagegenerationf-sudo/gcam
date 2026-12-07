@@ -109,7 +109,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 var $=function(s){return document.querySelector(s)};
 var NATIVE=!!window.ZC;
 var v=$('#v'),zoom=1,facing='environment',stream=null,track=null,ic=null,caps={},busy=false,cur=null,photoSet,photoOK=true,pend=0,qp=Promise.resolve(),okT=null,gerr='',lensDevices={main:null,wide:null},lensWarning='',hardwareZoomActive=false;
-var S={sh:28,fs:18,fsOn:0,bl:65,mq:2,as:1,hdr:0,pt:1,full:1};
+var S={sh:28,fs:18,fsOn:0,bl:65,mq:0,as:1,hdr:0,pt:1,full:1};
 try{var sv=JSON.parse(localStorage.getItem('zc4'));if(sv)for(var kk in sv)S[kk]=sv[kk]}catch(e){}
 function store(){try{localStorage.setItem('zc4',JSON.stringify(S))}catch(e){}}
 function msg(t){$('#msg').textContent=t}
@@ -245,7 +245,7 @@ async function shoot(){
   try{
     msg('ছবি তোলা হচ্ছে — স্থির রাখুন…');
     if(hdr)await setExp(0);
-    for(i=0;i<n;i++)await oneFrame(0,z,out,how);
+    for(i=0;i<n;i++){await oneFrame(0,z,out,how);if(i<n-1)await sleep(140);}
     if(hdr){
       await setExp(lo);await oneFrame(-1,z,out,how);
       await setExp(hi);await oneFrame(1,z,out,how);
@@ -311,7 +311,7 @@ function merge(fr,ow,oh){
   N.forEach(function(o,i){
     if(i===bi||sc[i]<sc[bi]*.5||o.c.width!==cw)return;
     var s=shift(ga,gray(o.c,gw,gh),gw,gh,8);
-    if(s.e>.5)return;
+    if(s.e>.12)return;
     x.globalAlpha=1/(mergedN+1);
     x.drawImage(o.c,s.dx*cw/gw,s.dy*cw/gw,cw,ch,0,0,ow,oh);
     mergedN++;
@@ -321,7 +321,7 @@ function merge(fr,ow,oh){
   [-1,1].forEach(function(t){
     var o=fr.filter(function(q){return q.t===t&&q.c.width===cw})[0];if(!o)return;
     var g=gray(o.c,gw,gh),s=shift(ga,g,gw,gh,8);
-    if(s.e>.6)return;
+    if(s.e>.12)return;
     var c=mk(ow,oh),cx=c.getContext('2d');cx.imageSmoothingQuality='high';
     cx.drawImage(o.c,s.dx*cw/gw,s.dy*cw/gw,cw,ch,0,0,ow,oh);
     mus[t]=g.mu;res[t<0?'dark':'bright']=c;
