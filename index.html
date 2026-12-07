@@ -99,7 +99,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
   <label>ব্যাকগ্রাউন্ড ব্লারের পরিমাণ <input type="range" id="bl" min="0" max="100"></label>
   <label>কোয়ালিটি মোড
     <select id="mq"><option value="0">দ্রুত (১টি ছবি)</option><option value="1">ব্যালেন্সড</option><option value="2">সেরা (বেশি ফ্রেম)</option></select></label>
-  <label>পূর্ণ মেগাপিক্সেল (মূল ছবির সাইজ) <input type="checkbox" id="full"></label>
+  <label>সর্বোচ্চ নিরাপদ রেজোলিউশন <input type="checkbox" id="full"></label>
   <label>অটো সেভ (গ্যালারিতে নিজে নিজে) <input type="checkbox" id="as"></label>
   <label class="fbtn">ফোনের ছবি খুলে এডিট করুন <input type="file" id="file" accept="image/*"></label>
   <div class="acts"><button class="btn pri" id="sclose">ঠিক আছে</button></div>
@@ -238,7 +238,7 @@ async function shoot(){
   busy=true;$('#snap').disabled=true;
   var vf=$('#vf');vf.classList.remove('fl');void vf.offsetWidth;vf.classList.add('fl');
   var z=hardwareZoomActive?1:(zoom===0.5?1:zoom),out=[],how={m:hardwareZoomActive?'ক্যামেরার হার্ডওয়্যার জুম':'ডিজিটাল ক্রপ'},ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
-  var n=S.mq===0?1:(S.mq===1?(z>=2?3:1):(z>=2?5:3));
+  var n=S.mq===0?1:(S.mq===1?2:3);
   if(S.hdr===2&&ec){lo=Math.max(ec.min,-2);hi=Math.min(ec.max,2);hdr=(lo<=-.9&&hi>=.9)}
   try{
     msg('ছবি তোলা হচ্ছে — স্থির রাখুন…');
@@ -309,7 +309,7 @@ function merge(fr,ow,oh){
   N.forEach(function(o,i){
     if(i===bi||sc[i]<sc[bi]*.5||o.c.width!==cw)return;
     var s=shift(ga,gray(o.c,gw,gh),gw,gh,8);
-    if(s.e>.5)return;
+    if(s.e>.35)return;
     x.globalAlpha=1/(mergedN+1);
     x.drawImage(o.c,s.dx*cw/gw,s.dy*cw/gw,cw,ch,0,0,ow,oh);
     mergedN++;
@@ -319,7 +319,7 @@ function merge(fr,ow,oh){
   [-1,1].forEach(function(t){
     var o=fr.filter(function(q){return q.t===t&&q.c.width===cw})[0];if(!o)return;
     var g=gray(o.c,gw,gh),s=shift(ga,g,gw,gh,8);
-    if(s.e>.6)return;
+    if(s.e>.45)return;
     var c=mk(ow,oh),cx=c.getContext('2d');cx.imageSmoothingQuality='high';
     cx.drawImage(o.c,s.dx*cw/gw,s.dy*cw/gw,cw,ch,0,0,ow,oh);
     mus[t]=g.mu;res[t<0?'dark':'bright']=c;
@@ -547,7 +547,7 @@ function enqueue(fr,z,how){
 }
 async function render(fr,z,how){
   var info={bg:'',hdr:'',gpu:''},W=fr[0].c.width,H=fr[0].c.height,sourceW=fr[0].sourceW||fr[0].W,sourceH=fr[0].sourceH||fr[0].H;
-  var G=glInit(),lim=Math.min(G?G.max:4096,S.full?99999:3200),k=Math.min(1,lim/Math.max(W,H)),ow=Math.max(1,Math.round(W*k)),oh=Math.max(1,Math.round(H*k));
+  var G=glInit(),lim=Math.min(G?G.max:4096,S.full?4096:3200),k=Math.min(1,lim/Math.max(W,H)),ow=Math.max(1,Math.round(W*k)),oh=Math.max(1,Math.round(H*k));
   await sleep(10);
   var m=merge(fr,ow,oh),c=m.base;
   fr.length=0;
