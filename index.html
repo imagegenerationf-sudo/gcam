@@ -303,30 +303,40 @@ function shift(a,b,gw,gh,R){
 var mergedN=1;
 function merge(fr,ow,oh){
   var N=fr.filter(function(o){return o.t===0}),sc=N.map(function(o){return sharp(o.c)}),bi=sc.indexOf(Math.max.apply(null,sc)),ref=N[bi].c;
-  var cw=ref.width,ch=ref.height,gw=256,gh=Math.round(256*ch/cw);
+  var cw=ref.width,ch=ref.height,gw=256,gh=Math.max(64,Math.round(256*ch/cw));
   var base=mk(ow,oh),x=base.getContext('2d');x.imageSmoothingQuality='high';
   x.drawImage(ref,0,0,cw,ch,0,0,ow,oh);
   var ga=gray(ref,gw,gh),res={base:base,dark:null,bright:null};
   mergedN=1;
+  // Local 4x4 registration: compensate small hand movement independently per region
+  // and reject regions whose residual mismatch indicates subject motion/ghosting.
   N.forEach(function(o,i){
-    if(i===bi||sc[i]<sc[bi]*.5||o.c.width!==cw)return;
-    var s=shift(ga,gray(o.c,gw,gh),gw,gh,8);
-    if(s.e>.12)return;
-    x.globalAlpha=1/(mergedN+1);
-    x.drawImage(o.c,s.dx*cw/gw,s.dy*cw/gw,cw,ch,0,0,ow,oh);
-    mergedN++;
+    if(i===bi||sc[i]<sc[bi]*.5||o.c.width!==cw||o.c.height!==ch)return;
+    var gb=gray(o.c,gw,gh),used=0,accepted=0,cols=4,rows=4,tw=Math.floor(gw/cols),th=Math.floor(gh/rows);
+    for(var ry=0;ry<rows;ry++)for(var rx=0;rx<cols;rx++){
+      var sx=rx*tw,sy=ry*th,ww=(rx===cols-1?gw-sx:tw),hh=(ry===rows-1?gh-sy:th);
+      var pa=mk(ww,hh),pb=mk(ww,hh),pax=pa.getContext('2d'),pbx=pb.getContext('2d');
+      pax.drawImage(ref,sx*cw/gw,sy*ch/gh,ww*cw/gw,hh*ch/gh,0,0,ww,hh);
+      pbx.drawImage(o.c,sx*cw/gw,sy*ch/gh,ww*cw/gw,hh*ch/gh,0,0,ww,hh);
+      var local=shift(gray(pa,ww,hh),gray(pb,ww,hh),ww,hh,Math.min(4,Math.floor(Math.min(ww,hh)/8)));
+      if(local.e>.085)continue;
+      var dx=local.dx*cw/gw,dy=local.dy*ch/gh;
+      var dx0=sx*cw/gw,dy0=sy*ch/gh,dw=ww*cw/gw,dh=hh*ch/gh;
+      x.globalAlpha=.32;
+      x.drawImage(o.c,dx0+dx,dy0+dy,dw,dh,dx0,dy0,dw,dh);
+      x.globalAlpha=1;accepted++;used++;
+    }
+    if(accepted>=8)mergedN++;
   });
-  x.globalAlpha=1;
-  var mus={};
   [-1,1].forEach(function(t){
     var o=fr.filter(function(q){return q.t===t&&q.c.width===cw})[0];if(!o)return;
     var g=gray(o.c,gw,gh),s=shift(ga,g,gw,gh,8);
     if(s.e>.12)return;
     var c=mk(ow,oh),cx=c.getContext('2d');cx.imageSmoothingQuality='high';
     cx.drawImage(o.c,s.dx*cw/gw,s.dy*cw/gw,cw,ch,0,0,ow,oh);
-    mus[t]=g.mu;res[t<0?'dark':'bright']=c;
+    if(t<0)res.dark=c;else res.bright=c;
   });
-  if(!(res.dark&&res.bright&&mus[1]-mus[-1]>15)){res.dark=null;res.bright=null}
+  if(!(res.dark&&res.bright)){res.dark=null;res.bright=null}
   return res;
 }
 function boxblur(a,w,h,r){
