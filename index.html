@@ -227,49 +227,61 @@ async function setExp(val){
   await sleep(450);
 }
 async function oneFrame(t,z,out,how){
-  var b=null,nativeShot=false;
-  // Native Camera2 still capture is temporarily bypassed: its current
-  // ImageReader-only session has no preview stream and does not wait for AF lock.
-  // Prefer ImageCapture.takePhoto() from the active preview camera instead.
-
-  if(!b&&ic&&photoOK){try{b=await createImageBitmap(await ic.takePhoto());how.m='ক্যামেরার ফটো';how.still=true}catch(e){b=null;photoOK=false;how.captureError=String(e&&e.message||e)}}
+  var b=null,nativeShot=false,hardwareCrop=hardwareZoomActive&&!how.nativeCamera2;
+  // Android APK: use a full-resolution Camera2 JPEG, captured with a live
+  // preview surface and continuous autofocus. Never silently substitute a
+  // 2MP WebView preview if the native still capture fails.
+  if(how.nativeCamera2&&NATIVE&&ZC&&typeof ZC.capture==='function'){
+    var encoded=ZC.capture();
+    if(!encoded)throw new Error('Camera2 পূর্ণ রেজোলিউশন ছবি দিতে পারেনি');
+    var raw=atob(encoded),bytes=new Uint8Array(raw.length);
+    for(var bi=0;bi<raw.length;bi++)bytes[bi]=raw.charCodeAt(bi);
+    b=await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}));
+    nativeShot=true;how.m='Camera2 পূর্ণ রেজোলিউশন JPEG';how.still=true;
+  }else if(ic&&photoOK){
+    try{b=await createImageBitmap(await ic.takePhoto());how.m='ক্যামেরার ফটো';how.still=true}
+    catch(e){b=null;photoOK=false;how.captureError=String(e&&e.message||e)}
+  }
   if(!b){
     if(!stream)throw new Error('ক্যামেরা সংযোগ নেই');
     if(v.requestVideoFrameCallback)await new Promise(function(r){v.requestVideoFrameCallback(r)});else await sleep(90);
     b=await createImageBitmap(v);how.m='ভিডিও ফ্রেম';
   }
-  var W=b.width,H=b.height,cw=hardwareZoomActive?W:Math.round(W/z),ch=hardwareZoomActive?H:Math.round(H/z),c=mk(cw,ch);
-  c.getContext('2d').drawImage(b,hardwareZoomActive?0:(W-cw)/2,hardwareZoomActive?0:(H-ch)/2,cw,ch,0,0,cw,ch);
+  var W=b.width,H=b.height,cw=hardwareCrop?W:Math.round(W/z),ch=hardwareCrop?H:Math.round(H/z),c=mk(cw,ch);
+  c.getContext('2d').drawImage(b,hardwareCrop?0:(W-cw)/2,hardwareCrop?0:(H-ch)/2,cw,ch,0,0,cw,ch);
   if(b.close)b.close();
-  // Record the actual cropped sensor dimensions; do not pretend a digital crop
-  // contains the original full-sensor megapixels.
-  if(!how.sourceW||!how.sourceH){how.sourceW=W;how.sourceH=H}out.push({c:c,t:t,W:cw,H:ch,sourceW:W,sourceH:H,native:nativeShot});
+  if(!how.sourceW||!how.sourceH){how.sourceW=W;how.sourceH=H}
+  out.push({c:c,t:t,W:cw,H:ch,sourceW:W,sourceH:H,native:nativeShot});
 }
 async function shoot(){
   if(busy||!stream)return;
   if(pend>=2){msg('আগের ছবিগুলো প্রসেস হচ্ছে, একটু অপেক্ষা করুন…');return}
   busy=true;$('#snap').disabled=true;
   var vf=$('#vf');vf.classList.remove('fl');void vf.offsetWidth;vf.classList.add('fl');
-  var z=hardwareZoomActive?1:(zoom===0.5?1:zoom),out=[],how={m:hardwareZoomActive?'ক্যামেরার হার্ডওয়্যার জুম':'ডিজিটাল ক্রপ',sourceW:0,sourceH:0},ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
-  var n=S.mq===0?1:(S.mq===1?(z>=2?3:1):(z>=2?5:3));
-  if(S.hdr===2&&ec){lo=Math.max(ec.min,-2);hi=Math.min(ec.max,2);hdr=(lo<=-.9&&hi>=.9)}
-  var nativeMode=false;
+  var useNativeStill=NATIVE&&ZC&&typeof ZC.capture==='function';
+  // Camera2 must own the sensor for the high-resolution JPEG; stop WebView
+  // preview first, then restore the exact same preview camera after capture.
+  if(useNativeStill&&stream){stream.getTracks().forEach(function(t){t.stop()});stream=null;track=null;ic=null;hardwareZoomActive=false}
+  var z=useNativeStill?(zoom===0.5?1:zoom):(hardwareZoomActive?1:(zoom===0.5?1:zoom));
+  var out=[],how={m:useNativeStill?'Camera2 পূর্ণ রেজোলিউশন JPEG':(hardwareZoomActive?'ক্যামেরার হার্ডওয়্যার জুম':'ডিজিটাল ক্রপ'),sourceW:0,sourceH:0,nativeCamera2:!!useNativeStill};
+  var ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
+  // Native Camera2 capture uses one properly focused full-resolution still.
+  // Browser ImageCapture retains multi-frame/HDR processing on non-native builds.
+  var n=useNativeStill?1:(S.mq===0?1:(S.mq===1?(z>=2?3:1):(z>=2?5:3)));
+  if(!useNativeStill&&S.hdr===2&&ec){lo=Math.max(ec.min,-2);hi=Math.min(ec.max,2);hdr=(lo<=-.9&&hi>=.9)}
   try{
-    msg('Preview camera দিয়ে ছবি তোলা হচ্ছে — ফোকাস স্থির হতে দিন…');
-    if(nativeMode){
-      if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null;track=null;ic=null}
-      await sleep(250);
-    }
-    if(hdr&&!nativeMode)await setExp(0);
+    if(useNativeStill){msg('Camera2 পূর্ণ রেজোলিউশন ছবি তুলছে — অটোফোকাস স্থির হওয়া পর্যন্ত অপেক্ষা করুন…');await sleep(350)}
+    else msg('Preview camera দিয়ে ছবি তোলা হচ্ছে — ফোকাস স্থির হতে দিন…');
+    if(hdr)await setExp(0);
     for(i=0;i<n;i++){await oneFrame(0,z,out,how);if(i<n-1)await sleep(180);}
-    if(hdr&&!nativeMode){
+    if(hdr){
       await setExp(lo);await oneFrame(-1,z,out,how);
       await setExp(hi);await oneFrame(1,z,out,how);
       await setExp(0);
     }
-  }catch(e){msg('ছবি তোলা যায়নি: '+String(e&&e.message||e).slice(0,80))}
+  }catch(e){msg('ছবি তোলা যায়নি: '+String(e&&e.message||e).slice(0,100))}
   finally{
-    if(nativeMode){await sleep(150);start();}
+    if(useNativeStill){await sleep(250);await start()}
     busy=false;$('#snap').disabled=false;
   }
   if(out.length)enqueue(out,z,how.m);
@@ -640,7 +652,6 @@ async function render(fr,z,how){
   }else if(S.ai)info.gpu+=' · AI-এর জন্য Android APK প্রয়োজন';
   // Keep output pixel dimensions equal to the full still-photo dimensions at every digital zoom.
   // This is an upscale of the zoom crop, not recovered optical detail.
-  var targetW=fr.length?0:0;
   var outW=how.sourceW||0,outH=how.sourceH||0;
   if(S.full&&outW>0&&outH>0&&outW*outH<=20000000&&(c.width!==outW||c.height!==outH)){
     try{
