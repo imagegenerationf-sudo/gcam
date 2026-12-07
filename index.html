@@ -230,7 +230,7 @@ async function oneFrame(t,z,out,how){
       if(!candidates.length)throw new Error('matching Camera2 lens unavailable');
       var was=!!stream;
       if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null;track=null;ic=null}
-      var encoded=ZC.capture(String(candidates[0].id),zoom===0.5?1:zoom);
+      var encoded=ZC.capture(String(candidates[0].id),1);
       if(!encoded)throw new Error('Camera2 still capture failed');
       b=await createImageBitmap(await (await fetch('data:image/jpeg;base64,'+encoded)).blob());
       how.m='Native Camera2 JPEG · '+candidates[0].eq.toFixed(1)+'mm eq';
@@ -249,8 +249,8 @@ async function oneFrame(t,z,out,how){
     if(v.requestVideoFrameCallback)await new Promise(function(r){v.requestVideoFrameCallback(r)});else await sleep(90);
     b=await createImageBitmap(v);how.m='ভিডিও ফ্রেম';
   }
-  var W=b.width,H=b.height,cw=hardwareZoomActive?W:Math.round(W/z),ch=hardwareZoomActive?H:Math.round(H/z),c=mk(cw,ch);
-  c.getContext('2d').drawImage(b,hardwareZoomActive?0:(W-cw)/2,hardwareZoomActive?0:(H-ch)/2,cw,ch,0,0,cw,ch);
+  var W=b.width,H=b.height,cropZoom=(NATIVE&&facing==='environment')?(zoom===0.5?1:zoom):(hardwareZoomActive?1:z),cw=Math.max(1,Math.round(W/cropZoom)),ch=Math.max(1,Math.round(H/cropZoom)),c=mk(cw,ch);
+  c.getContext('2d').drawImage(b,(W-cw)/2,(H-ch)/2,cw,ch,0,0,cw,ch);
   if(b.close)b.close();
   out.push({c:c,t:t,W:W,H:H,sourceW:W,sourceH:H});
 }
@@ -259,8 +259,8 @@ async function shoot(){
   if(pend>=2){msg('আগের ছবিগুলো প্রসেস হচ্ছে, একটু অপেক্ষা করুন…');return}
   busy=true;$('#snap').disabled=true;
   var vf=$('#vf');vf.classList.remove('fl');void vf.offsetWidth;vf.classList.add('fl');
-  var z=(NATIVE&&facing==='environment')?1:(hardwareZoomActive?1:(zoom===0.5?1:zoom)),out=[],how={m:(NATIVE&&facing==='environment')?'Native Camera2 sensor crop':(hardwareZoomActive?'ক্যামেরার হার্ডওয়্যার জুম':'ডিজিটাল ক্রপ')},ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
-  var n=(NATIVE&&facing==='environment')?1:(S.mq===0?1:(S.mq===1?2:3));
+  var z=(NATIVE&&facing==='environment')?(zoom===0.5?1:zoom):(hardwareZoomActive?1:(zoom===0.5?1:zoom)),out=[],how={m:(NATIVE&&facing==='environment')?'Native full-resolution sensor crop':(hardwareZoomActive?'ক্যামেরার হার্ডওয়্যার জুম':'ডিজিটাল ক্রপ')},ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
+  var n=(NATIVE&&facing==='environment')?3:(S.mq===0?1:(S.mq===1?2:3));
   if(!(NATIVE&&facing==='environment')&&S.hdr===2&&ec){lo=Math.max(ec.min,-2);hi=Math.min(ec.max,2);hdr=(lo<=-.9&&hi>=.9)}
   try{
     msg('ছবি তোলা হচ্ছে — স্থির রাখুন…');
@@ -323,32 +323,44 @@ function shift(a,b,gw,gh,R){
 var mergedN=1;
 function merge(fr,ow,oh){
   var N=fr.filter(function(o){return o.t===0}),sc=N.map(function(o){return sharp(o.c)}),bi=sc.indexOf(Math.max.apply(null,sc)),ref=N[bi].c;
-  var cw=ref.width,ch=ref.height,gw=256,gh=Math.round(256*ch/cw);
-  var base=mk(ow,oh),x=base.getContext('2d');x.imageSmoothingQuality='high';
-  x.drawImage(ref,0,0,cw,ch,0,0,ow,oh);
-  var ga=gray(ref,gw,gh),res={base:base,dark:null,bright:null};
-  mergedN=1;
+  var cw=ref.width,ch=ref.height,gw=256,gh=Math.max(96,Math.round(256*ch/cw)),ga=gray(ref,gw,gh);
+  var maxEdge=Math.max(ow,oh),srScale=1;
+  if(N.length>1&&zoom>=2){
+    if(maxEdge<=1150)srScale=2;
+    else if(maxEdge<=1550)srScale=1.5;
+  }
+  var outW=Math.max(1,Math.round(ow*srScale)),outH=Math.max(1,Math.round(oh*srScale));
+  var base=mk(outW,outH),x=base.getContext('2d'),aligned=[];
+  x.imageSmoothingEnabled=false;
   N.forEach(function(o,i){
-    if(i===bi||sc[i]<sc[bi]*.5||o.c.width!==cw)return;
-    var s=shift(ga,gray(o.c,gw,gh),gw,gh,8);
-    if(s.e>.35)return;
-    x.globalAlpha=1/(mergedN+1);
-    x.drawImage(o.c,s.dx*cw/gw,s.dy*cw/gw,cw,ch,0,0,ow,oh);
-    mergedN++;
+    if(o.c.width!==cw||o.c.height!==ch||sc[i]<sc[bi]*.42)return;
+    var s=i===bi?{dx:0,dy:0,e:0}:shift(ga,gray(o.c,gw,gh),gw,gh,8);
+    if(s.e>.42)return;
+    aligned.push({o:o,s:s});
+  });
+  if(!aligned.length)aligned=[{o:N[bi],s:{dx:0,dy:0}}];
+  aligned.forEach(function(a){
+    x.globalAlpha=1/aligned.length;
+    x.drawImage(a.o.c,a.s.dx*cw/gw*srScale,a.s.dy*cw/gw*srScale,cw*srScale,ch*srScale);
   });
   x.globalAlpha=1;
-  var mus={};
-  [-1,1].forEach(function(t){
-    var o=fr.filter(function(q){return q.t===t&&q.c.width===cw})[0];if(!o)return;
-    var g=gray(o.c,gw,gh),s=shift(ga,g,gw,gh,8);
-    if(s.e>.45)return;
-    var c=mk(ow,oh),cx=c.getContext('2d');cx.imageSmoothingQuality='high';
-    cx.drawImage(o.c,s.dx*cw/gw,s.dy*cw/gw,cw,ch,0,0,ow,oh);
-    mus[t]=g.mu;res[t<0?'dark':'bright']=c;
-  });
-  if(!(res.dark&&res.bright&&mus[1]-mus[-1]>15)){res.dark=null;res.bright=null}
+  mergedN=aligned.length;
+  var res={base:base,dark:null,bright:null},mus={};
+  if(srScale===1){
+    [-1,1].forEach(function(t){
+      var o=fr.filter(function(q){return q.t===t&&q.c.width===cw})[0];if(!o)return;
+      var g=gray(o.c,gw,gh),s=shift(ga,g,gw,gh,8);
+      if(s.e>.45)return;
+      var c=mk(ow,oh),cx=c.getContext('2d');cx.imageSmoothingQuality='high';
+      cx.drawImage(o.c,s.dx*cw/gw,s.dy*cw/gw,cw,ch,0,0,ow,oh);
+      mus[t]=g.mu;res[t<0?'dark':'bright']=c;
+    });
+    if(!(res.dark&&res.bright&&mus[1]-mus[-1]>15)){res.dark=null;res.bright=null}
+  }
+  srScaleUsed=srScale;
   return res;
 }
+var srScaleUsed=1;
 function boxblur(a,w,h,r){
   var t=new Float32Array(a.length),x,y,s,n=2*r+1;
   for(y=0;y<h;y++){
@@ -558,6 +570,33 @@ function softBg(c,mc,info){
   var x=c.getContext('2d');x.drawImage(b,0,0);x.drawImage(s,0,0);
 }
 
+/* ---------- AI Detail Reconstruction: WebSR real-life CNN ---------- */
+var aiLoadPromise=null,aiEngine=null,aiCanvas=null,aiGpu=null,aiWeights=null;
+async function aiDetailReconstruct(source){
+  if(Math.max(source.width,source.height)>2048)return null;
+  if(!aiLoadPromise){
+    aiLoadPromise=(async function(){
+      if(!window.WebSR){
+        await new Promise(function(resolve,reject){
+          var s=document.createElement('script');s.src=MP+'websr.js';s.onload=resolve;s.onerror=function(){reject(new Error('WebSR library load failed'))};document.head.appendChild(s);
+        });
+      }
+      aiGpu=await WebSR.initWebGPU();
+      if(!aiGpu)throw new Error('WebGPU unavailable');
+      aiWeights=await (await fetch(MP+'cnn-2x-l-rl.json')).json();
+      aiCanvas=mk(1,1);
+      aiEngine=new WebSR({canvas:aiCanvas,weights:aiWeights,network_name:'anime4k/cnn-2x-l',gpu:aiGpu});
+      return true;
+    })().catch(function(e){aiLoadPromise=null;throw e});
+  }
+  await aiLoadPromise;
+  var bitmap=await createImageBitmap(source);
+  try{await aiEngine.render(bitmap)}finally{bitmap.close()}
+  if(!aiCanvas||!aiCanvas.width||!aiCanvas.height)return null;
+  var out=mk(aiCanvas.width,aiCanvas.height);
+  out.getContext('2d').drawImage(aiCanvas,0,0);
+  return out;
+}
 /* ---------- পুরো প্রসেসিং (পেছনে, লাইনে) ---------- */
 function upd(){if(pend)msg('প্রসেসিং চলছে… ('+pend+'টি) — আপনি আরও ছবি তুলতে পারেন')}
 function enqueue(fr,z,how){
@@ -568,7 +607,7 @@ function enqueue(fr,z,how){
   });
 }
 async function render(fr,z,how){
-  var info={bg:'',hdr:'',gpu:''},W=fr[0].c.width,H=fr[0].c.height,sourceW=fr[0].sourceW||fr[0].W,sourceH=fr[0].sourceH||fr[0].H;
+  var info={bg:'',hdr:'',gpu:'',ai:''},W=fr[0].c.width,H=fr[0].c.height,sourceW=fr[0].sourceW||fr[0].W,sourceH=fr[0].sourceH||fr[0].H;
   var G=glInit(),lim=Math.min(G?G.max:4096,S.full?4096:3200),k=Math.min(1,lim/Math.max(W,H)),ow=Math.max(1,Math.round(W*k)),oh=Math.max(1,Math.round(H*k));
   await sleep(10);
   var m=merge(fr,ow,oh),c=m.base;
@@ -576,6 +615,9 @@ async function render(fr,z,how){
   if(S.hdr===2&&m.dark&&m.bright){fuse2(c,m.dark,m.bright);info.hdr=' · HDR প্রো'}
   else if(S.hdr>0)info.hdr=' · HDR অটো';
   m.dark=null;m.bright=null;
+  if(zoom>=2){
+    try{var ai=await aiDetailReconstruct(c);if(ai){c=ai;info.ai=' · AI detail reconstruction (WebSR CNN)'}}catch(aiError){info.ai=' · AI fallback'}
+  }
   await sleep(10);
   var mc=null;
   if(S.pt||S.fsOn){try{mc=refine(await personMask(c),c)}catch(e){mc=null}}
@@ -590,7 +632,7 @@ async function render(fr,z,how){
   if(S.pt)softBg(c,mc,info);
   var blob=await new Promise(function(r){c.toBlob(r,'image/jpeg',.98)});
   var d=new Date(),name='ZoomCam_'+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+'_'+pad(d.getHours())+pad(d.getMinutes())+pad(d.getSeconds())+'.jpg';
-  var text='জুম '+(z===1?zoom:z)+'x'+(hardwareZoomActive?' · হার্ডওয়্যার জুম':' · হাই-রেজোলিউশন ক্রপ')+' · আউটপুট '+c.width+'×'+c.height+' ('+(c.width*c.height/1e6).toFixed(1)+'MP) · সেন্সর ফ্রেম '+sourceW+'×'+sourceH+' → ক্রপ '+W+'×'+H+' ('+how+') · অ্যালাইন/ফিউজ ফ্রেম: '+mergedN+info.hdr+info.gpu+info.bg;
+  var text='জুম '+(z===1?zoom:z)+'x'+(hardwareZoomActive?' · হার্ডওয়্যার জুম':' · হাই-রেজোলিউশন ক্রপ')+' · আউটপুট '+c.width+'×'+c.height+' ('+(c.width*c.height/1e6).toFixed(1)+'MP) · সেন্সর ফ্রেম '+sourceW+'×'+sourceH+' → ক্রপ '+W+'×'+H+' ('+how+') · অ্যালাইন/ফিউজ ফ্রেম: '+mergedN+' · Multi-frame SR '+srScaleUsed.toFixed(1)+'x'+info.hdr+info.ai+info.gpu+info.bg;
   var rec={name:name,time:+d,info:text,thumb:await thumbOf(c)};
   if(S.as||NATIVE){
     if(NATIVE){var id=await nativeSave(blob,name);if(id){rec.mid=id;rec.info+=' · গ্যালারিতে সেভ (Pictures/ZoomCam)'}else{rec.blob=blob;rec.info+=' · গ্যালারিতে সেভ হয়নি'}}
