@@ -1,0 +1,265 @@
+name: জুম ক্যাম APK বানাও
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Android SDK প্ল্যাটফর্ম
+        run: yes | sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Android প্রজেক্ট তৈরি
+        run: |
+          set -e
+          A=android/app/src/main/assets
+          mkdir -p "$A/mp" android/app/src/main/res/mipmap-xxxhdpi android/app/src/main/java/com/zoomcam/app
+          cat > android/settings.gradle <<'ZC_EOF_1'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = 'ZoomCam'
+          include ':app'
+          ZC_EOF_1
+          cat > android/build.gradle <<'ZC_EOF_2'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          ZC_EOF_2
+          cat > android/gradle.properties <<'ZC_EOF_3'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g
+          ZC_EOF_3
+          cat > android/app/build.gradle <<'ZC_EOF_4'
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'com.zoomcam.app'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.zoomcam.app'
+                  minSdk 29
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          dependencies {
+              implementation 'androidx.webkit:webkit:1.11.0'
+          }
+          ZC_EOF_4
+          cat > android/app/src/main/AndroidManifest.xml <<'ZC_EOF_5'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-feature android:name="android.hardware.camera" android:required="false" />
+              <application
+                  android:label="জুম ক্যাম"
+                  android:icon="@mipmap/ic_launcher"
+                  android:allowBackup="false"
+                  android:hardwareAccelerated="true"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="portrait"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          ZC_EOF_5
+          cat > android/app/src/main/java/com/zoomcam/app/MainActivity.java <<'ZC_EOF_6'
+          package com.zoomcam.app;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.ContentResolver;
+          import android.content.ContentValues;
+          import android.content.pm.PackageManager;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.PermissionRequest;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import androidx.webkit.WebViewAssetLoader;
+          import java.io.OutputStream;
+
+          public class MainActivity extends Activity {
+              private WebView web;
+              private WebViewAssetLoader loader;
+              private boolean loaded = false;
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  getWindow().setStatusBarColor(0xFF0E1013);
+                  getWindow().setNavigationBarColor(0xFF0E1013);
+                  final WebViewAssetLoader.AssetsPathHandler ah = new WebViewAssetLoader.AssetsPathHandler(this);
+                  loader = new WebViewAssetLoader.Builder()
+                      .addPathHandler("/assets/", new WebViewAssetLoader.PathHandler() {
+                          @Override
+                          public WebResourceResponse handle(String path) {
+                              WebResourceResponse r = ah.handle(path);
+                              if (r != null && path.endsWith(".wasm")) {
+                                  return new WebResourceResponse("application/wasm", null, r.getData());
+                              }
+                              return r;
+                          }
+                      })
+                      .build();
+                  web = new WebView(this);
+                  web.setBackgroundColor(0xFF0E1013);
+                  setContentView(web);
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  s.setAllowFileAccess(false);
+                  web.addJavascriptInterface(new Bridge(), "ZC");
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                          return loader.shouldInterceptRequest(r.getUrl());
+                      }
+                  });
+                  web.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public void onPermissionRequest(final PermissionRequest r) {
+                          runOnUiThread(new Runnable() {
+                              public void run() {
+                                  r.grant(r.getResources());
+                              }
+                          });
+                      }
+                  });
+                  if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                      load();
+                  } else {
+                      requestPermissions(new String[]{Manifest.permission.CAMERA}, 1);
+                  }
+              }
+
+              private void load() {
+                  if (!loaded) {
+                      loaded = true;
+                      web.loadUrl("https://appassets.androidplatform.net/assets/index.html");
+                  }
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+                  super.onRequestPermissionsResult(code, perms, res);
+                  load();
+              }
+
+              @Override
+              public void onBackPressed() {
+                  web.evaluateJavascript("window.zcBack?window.zcBack():false", new ValueCallback<String>() {
+                      @Override
+                      public void onReceiveValue(String v) {
+                          if (!"true".equals(v)) {
+                              finish();
+                          }
+                      }
+                  });
+              }
+
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  web.onPause();
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  web.onResume();
+              }
+
+              class Bridge {
+                  @JavascriptInterface
+                  public boolean save(String b64, String name) {
+                      try {
+                          byte[] d = Base64.decode(b64, Base64.DEFAULT);
+                          ContentValues v = new ContentValues();
+                          v.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+                          v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                          v.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/ZoomCam");
+                          v.put(MediaStore.Images.Media.IS_PENDING, 1);
+                          ContentResolver cr = getContentResolver();
+                          Uri u = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                          if (u == null) return false;
+                          OutputStream o = cr.openOutputStream(u);
+                          o.write(d);
+                          o.close();
+                          v.clear();
+                          v.put(MediaStore.Images.Media.IS_PENDING, 0);
+                          cr.update(u, v, null, null);
+                          return true;
+                      } catch (Exception e) {
+                          return false;
+                      }
+                  }
+              }
+          }
+          ZC_EOF_6
+          cp index.html manifest.webmanifest icon-192.png icon-512.png "$A/"
+          cp icon-192.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+      - name: মানুষ চেনার ফাইল (অফলাইনের জন্য)
+        run: |
+          set -e
+          cd /tmp
+          npm pack @mediapipe/selfie_segmentation@0.1.1675465747
+          tar xzf mediapipe-selfie_segmentation-*.tgz
+          find package -maxdepth 1 -type f \( -name '*.js' -o -name '*.wasm' -o -name '*.tflite' -o -name '*.binarypb' \) -exec cp {} "$GITHUB_WORKSPACE/android/app/src/main/assets/mp/" \;
+          ls -la "$GITHUB_WORKSPACE/android/app/src/main/assets/mp/"
+      - name: APK বানানো
+        run: cd android && gradle assembleDebug --no-daemon --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZoomCam-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+      - name: ডাউনলোডের জন্য Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: জুম ক্যাম APK (${{ github.run_number }})
+          files: android/app/build/outputs/apk/debug/app-debug.apk
