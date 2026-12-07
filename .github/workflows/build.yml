@@ -243,6 +243,7 @@ jobs:
           ZC_EOF_6
           cp index.html manifest.webmanifest icon-192.png icon-512.png "$A/"
           cp icon-192.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          cp MainActivity.java android/app/src/main/java/com/zoomcam/app/MainActivity.java
       - name: মানুষ চেনার ফাইল (অফলাইনের জন্য)
         run: |
           set -e
