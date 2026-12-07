@@ -108,7 +108,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 <script>
 var $=function(s){return document.querySelector(s)};
 var NATIVE=!!window.ZC;
-var v=$('#v'),zoom=2,facing='environment',stream=null,track=null,ic=null,caps={},busy=false,cur=null,photoSet,photoOK=true,pend=0,qp=Promise.resolve(),okT=null,gerr='';
+var v=$('#v'),zoom=1,facing='environment',stream=null,track=null,ic=null,caps={},busy=false,cur=null,photoSet,photoOK=true,pend=0,qp=Promise.resolve(),okT=null,gerr='',lensDevices={main:null,wide:null},lensWarning='';
 var S={sh:60,fs:60,fsOn:1,bl:65,mq:1,as:1,hdr:1,pt:1,full:1};
 try{var sv=JSON.parse(localStorage.getItem('zc3'));if(sv)for(var kk in sv)S[kk]=sv[kk]}catch(e){}
 function store(){try{localStorage.setItem('zc3',JSON.stringify(S))}catch(e){}}
@@ -135,13 +135,32 @@ $('#sclose').onclick=function(){$('#set').classList.add('hide')};
 syncUI();
 
 /* ---------- জুম ও ভিউফাইন্ডার ---------- */
-[1,2,3,4].forEach(function(z){
+[0.5,1,2,3,4].forEach(function(z){
   var b=document.createElement('button');b.className='z';b.textContent=z+'x';
-  b.onclick=function(){zoom=z;setZoom()};$('#zb').appendChild(b);
+  b.onclick=function(){if(zoom===z)return;zoom=z;setZoom();if(facing==='environment')start()};$('#zb').appendChild(b);
 });
 function setZoom(){
-  v.style.transform='scale('+zoom+')';
-  [].forEach.call(document.querySelectorAll('.z'),function(b,i){b.setAttribute('aria-pressed',(i+1)===zoom)});
+  v.style.transform='scale('+(zoom===0.5?1:zoom)+')';
+  [].forEach.call(document.querySelectorAll('.z'),function(b){b.setAttribute('aria-pressed',parseFloat(b.textContent)===zoom)});
+}
+function nativeLensList(){
+  try{if(window.ZC&&typeof ZC.cams==='function')return JSON.parse(ZC.cams()||'[]')}catch(e){}
+  return [];
+}
+async function resolveLensDevices(){
+  lensDevices={main:null,wide:null};
+  var cams=nativeLensList(),dev=[];
+  try{dev=await navigator.mediaDevices.enumerateDevices()}catch(e){}
+  var video=dev.filter(function(d){return d.kind==='videoinput'});
+  function idInLabel(d,id){return d.label&&new RegExp('(^|[^0-9])'+String(id)+'([^0-9]|$)').test(d.label)}
+  var back=cams.filter(function(x){return isFinite(+x.eq)}).sort(function(a,b){return (+a.eq)-(+b.eq)});
+  var main=back.filter(function(x){return +x.eq>=19&&+x.eq<=38}).sort(function(a,b){return Math.abs(+a.eq-26)-Math.abs(+b.eq-26)})[0];
+  var wide=back.filter(function(x){return +x.eq<19}).sort(function(a,b){return (+a.eq)-(+b.eq)})[0];
+  function match(x){return x?video.filter(function(d){return idInLabel(d,x.id)})[0]||null:null}
+  lensDevices.main=match(main);
+  lensDevices.wide=match(wide);
+  if(!lensDevices.main)lensDevices.main=video.filter(function(d){return /back|rear|environment/i.test(d.label)&&!/front|user/i.test(d.label)&&!/ultra.?wide|0\.5|wide angle/i.test(d.label)})[0]||null;
+  if(!lensDevices.wide)lensDevices.wide=video.filter(function(d){return /ultra.?wide|0\.5|wide angle/i.test(d.label)})[0]||null;
 }
 function fit(){
   var st=$('#stage'),aw=v.videoWidth||3,ah=v.videoHeight||4,W=st.clientWidth-16,H=st.clientHeight,r=aw/ah,w=Math.min(W,H*r);
@@ -152,7 +171,16 @@ addEventListener('resize',fit);
 async function start(){
   if(stream)stream.getTracks().forEach(function(t){t.stop()});
   try{
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:960}},audio:false});
+    var constraints={facingMode:facing,width:{ideal:1280},height:{ideal:960}};
+    if(facing==='environment'){
+      await resolveLensDevices();
+      var selected=zoom===0.5?lensDevices.wide:lensDevices.main;
+      if(selected&&selected.deviceId)constraints={deviceId:{exact:selected.deviceId},width:{ideal:1280},height:{ideal:960}};
+      else if(zoom===0.5){
+        lensWarning='এই ডিভাইসে আলাদা Ultra-Wide লেন্স ব্রাউজার থেকে পাওয়া যায়নি; 0.5x নিশ্চিতভাবে চালু করা যায়নি।';
+      }else{lensWarning='Main camera device আলাদা করে শনাক্ত হয়নি; ফোনের default rear camera ব্যবহার হচ্ছে।'}
+    }
+    stream=await navigator.mediaDevices.getUserMedia({video:constraints,audio:false});
     v.srcObject=stream;track=stream.getVideoTracks()[0];
     try{caps=track.getCapabilities()||{}}catch(e){caps={}}
     ic=window.ImageCapture?new ImageCapture(track):null;photoOK=!!ic;photoSet=undefined;
@@ -161,12 +189,12 @@ async function start(){
     }else if(caps.width&&caps.height&&caps.width.max>1920){
       try{await track.applyConstraints({width:{ideal:caps.width.max},height:{ideal:caps.height.max}})}catch(e){}
     }
-    v.onloadedmetadata=fit;setZoom();msg('');
+    v.onloadedmetadata=fit;setZoom();msg(lensWarning||'');
   }catch(e){
     msg('ক্যামেরা চালু হয়নি। সেটিংস থেকে ফোনের ছবি খুলেও এডিট করা যায়।');
   }
 }
-$('#flip').onclick=function(){facing=facing==='environment'?'user':'environment';start()};
+$('#flip').onclick=function(){facing=facing==='environment'?'user':'environment';if(facing==='user'&&zoom===0.5)zoom=1;setZoom();start()};
 
 /* ---------- ছবি তোলা (মূল সাইজে, ক্রপ করে মেমরি বাঁচানো) ---------- */
 async function setExp(val){
@@ -191,7 +219,7 @@ async function shoot(){
   if(pend>=2){msg('আগের ছবিগুলো প্রসেস হচ্ছে, একটু অপেক্ষা করুন…');return}
   busy=true;$('#snap').disabled=true;
   var vf=$('#vf');vf.classList.remove('fl');void vf.offsetWidth;vf.classList.add('fl');
-  var z=zoom,out=[],how={m:''},ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
+  var z=zoom===0.5?1:zoom,out=[],how={m:''},ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
   var n=S.mq===0?1:(S.mq===1?(z>=2?3:1):(z>=2?5:2));
   if(S.hdr===2&&ec){lo=Math.max(ec.min,-2);hi=Math.min(ec.max,2);hdr=(lo<=-.9&&hi>=.9)}
   try{
