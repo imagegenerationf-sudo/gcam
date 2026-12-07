@@ -319,20 +319,37 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String superResolve(String jpegBase64) {
+        public boolean superResolve(final String jpegBase64) {
             try {
-                byte[] input = Base64.decode(jpegBase64, Base64.DEFAULT);
-                Bitmap source = BitmapFactory.decodeByteArray(input, 0, input.length);
-                if (source == null) return "";
-                Bitmap result = runRealEsrgan(source);
-                source.recycle();
-                if (result == null) return "";
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                result.compress(Bitmap.CompressFormat.JPEG, 94, out);
-                result.recycle();
-                return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        String encoded = "";
+                        Bitmap source = null, result = null;
+                        try {
+                            byte[] input = Base64.decode(jpegBase64, Base64.DEFAULT);
+                            source = BitmapFactory.decodeByteArray(input, 0, input.length);
+                            if (source != null) {
+                                result = runRealEsrgan(source);
+                                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                                result.compress(Bitmap.CompressFormat.JPEG, 94, out);
+                                encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+                            }
+                        } catch (Throwable ignored) {
+                        } finally {
+                            if (result != null && !result.isRecycled()) result.recycle();
+                            if (source != null && !source.isRecycled()) source.recycle();
+                        }
+                        final String payload = encoded;
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() {
+                                if (web != null) web.evaluateJavascript("window.__zcAiDone(" + JSONObject.quote(payload) + ")", null);
+                            }
+                        });
+                    }
+                }, "ZoomCam-AI-SR").start();
+                return true;
             } catch (Throwable e) {
-                return "";
+                return false;
             }
         }
 
@@ -342,8 +359,8 @@ public class MainActivity extends Activity {
             // Cap the AI input to one megapixel to keep the 4x output within
             // a practical memory budget on mid-range phones.
             double factor = Math.min(1.0, Math.sqrt(1000000.0 / ((double)ow * oh)));
-            int w = Math.max(128, (int)Math.round(ow * factor));
-            int h = Math.max(128, (int)Math.round(oh * factor));
+            int w = Math.max(128, ((int)Math.round(ow * factor) / 128) * 128);
+            int h = Math.max(128, ((int)Math.round(oh * factor) / 128) * 128);
             Bitmap input = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             Canvas inputCanvas = new Canvas(input);
             Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
@@ -352,12 +369,12 @@ public class MainActivity extends Activity {
 
             Interpreter.Options options = new Interpreter.Options();
             options.setNumThreads(2);
-            Interpreter interpreter = new Interpreter(getAssets().openFd("realesr_general_x4v3.tflite"), options);
+            Interpreter interpreter = new Interpreter(getAssets().openFd("Real-ESRGAN-General-x4v3.tflite"), options);
             try {
                 int[] inShape = interpreter.getInputTensor(0).shape();
                 int[] outShape = interpreter.getOutputTensor(0).shape();
                 if (inShape.length != 4 || inShape[1] != 128 || inShape[2] != 128 || inShape[3] != 3 ||
-                    outShape.length != 4 || outShape[1] != 3 || outShape[2] != 512 || outShape[3] != 512) {
+                    outShape.length != 4 || outShape[1] != 512 || outShape[2] != 512 || outShape[3] != 3) {
                     throw new IllegalStateException("Unsupported Real-ESRGAN tensor shape");
                 }
                 Bitmap output = Bitmap.createBitmap(w * 4, h * 4, Bitmap.Config.ARGB_8888);
@@ -389,9 +406,9 @@ public class MainActivity extends Activity {
                         // Qualcomm's exported model uses NCHW output: [1,3,512,512].
                         int plane = 512 * 512;
                         for (int q = 0; q < plane; q++) {
-                            int r = Math.max(0, Math.min(255, Math.round(values.get(q) * 255f)));
-                            int g = Math.max(0, Math.min(255, Math.round(values.get(plane + q) * 255f)));
-                            int b = Math.max(0, Math.min(255, Math.round(values.get(2 * plane + q) * 255f)));
+                            int r = Math.max(0, Math.min(255, Math.round(values.get(q * 3) * 255f)));
+                            int g = Math.max(0, Math.min(255, Math.round(values.get(q * 3 + 1) * 255f)));
+                            int b = Math.max(0, Math.min(255, Math.round(values.get(q * 3 + 2) * 255f)));
                             rgb[q] = 0xff000000 | (r << 16) | (g << 8) | b;
                         }
                         Bitmap tileBitmap = Bitmap.createBitmap(rgb, 512, 512, Bitmap.Config.ARGB_8888);
@@ -406,11 +423,6 @@ public class MainActivity extends Activity {
                     }
                 }
                 input.recycle();
-                if (w != ow || h != oh) {
-                    Bitmap scaled = Bitmap.createScaledBitmap(output, ow * 4, oh * 4, true);
-                    output.recycle();
-                    return scaled;
-                }
                 return output;
             } finally {
                 interpreter.close();
