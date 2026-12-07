@@ -408,6 +408,17 @@ jobs:
           tar xzf mediapipe-selfie_segmentation-*.tgz
           find package -maxdepth 1 -type f \( -name '*.js' -o -name '*.wasm' -o -name '*.tflite' -o -name '*.binarypb' \) -exec cp {} "$GITHUB_WORKSPACE/android/app/src/main/assets/mp/" \;
           ls -la "$GITHUB_WORKSPACE/android/app/src/main/assets/mp/"
+      - name: AI Super Resolution মডেল (অফলাইনের জন্য)
+        run: |
+          set -e
+          cd /tmp
+          npm pack @websr/websr@0.1.1
+          mkdir -p "$GITHUB_WORKSPACE/android/app/src/main/assets/mp"
+          tar xzf websr-websr-*.tgz
+          cp package/dist/websr.js "$GITHUB_WORKSPACE/android/app/src/main/assets/mp/websr.js"
+          curl -fL "https://cdn.jsdelivr.net/gh/sb2702/websr@v0.1.1/weights/websr/cnn-s.bin" -o "$GITHUB_WORKSPACE/android/app/src/main/assets/mp/websr-cnn-s.bin"
+          test -s "$GITHUB_WORKSPACE/android/app/src/main/assets/mp/websr.js"
+          test -s "$GITHUB_WORKSPACE/android/app/src/main/assets/mp/websr-cnn-s.bin"
       - name: APK বানানো
         run: cd android && gradle assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
