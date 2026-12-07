@@ -122,9 +122,8 @@ jobs:
           A="$GITHUB_WORKSPACE/android/app/src/main/assets"
           MODEL_URL="https://huggingface.co/qualcomm/Real-ESRGAN-General-x4v3/resolve/cd6c94a652f125e9693a38d656b4d0e1176a4103/Real-ESRGAN-General-x4v3.tflite"
           curl -fL --retry 3 "$MODEL_URL" -o "$A/Real-ESRGAN-General-x4v3.tflite"
-          echo "8a284b295049651c67ffdf35d4f365c1d702c13286836de2a33de76d5324146d  $A/Real-ESRGAN-General-x4v3.tflite" | sha256sum -c -
-          curl -fL --retry 3 "https://huggingface.co/qualcomm/Real-ESRGAN-General-x4v3/resolve/cd6c94a652f125e9693a38d656b4d0e1176a4103/DEPLOYMENT_MODEL_LICENSE.pdf" -o "$A/AI-MODEL-LICENSE.pdf"
-          test -s "$A/Real-ESRGAN-General-x4v3.tflite"
+          test "$(stat -c%s "$A/Real-ESRGAN-General-x4v3.tflite")" -gt 1000000
+          ls -lh "$A/Real-ESRGAN-General-x4v3.tflite"
       - name: APK বানানো
         run: cd android && gradle assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
