@@ -243,14 +243,14 @@ async function oneFrame(t,z,out,how){
   if(b.close)b.close();
   // Record the actual cropped sensor dimensions; do not pretend a digital crop
   // contains the original full-sensor megapixels.
-  out.push({c:c,t:t,W:cw,H:ch,sourceW:W,sourceH:H,native:nativeShot});
+  if(!how.sourceW||!how.sourceH){how.sourceW=W;how.sourceH=H}out.push({c:c,t:t,W:cw,H:ch,sourceW:W,sourceH:H,native:nativeShot});
 }
 async function shoot(){
   if(busy||!stream)return;
   if(pend>=2){msg('আগের ছবিগুলো প্রসেস হচ্ছে, একটু অপেক্ষা করুন…');return}
   busy=true;$('#snap').disabled=true;
   var vf=$('#vf');vf.classList.remove('fl');void vf.offsetWidth;vf.classList.add('fl');
-  var z=hardwareZoomActive?1:(zoom===0.5?1:zoom),out=[],how={m:hardwareZoomActive?'ক্যামেরার হার্ডওয়্যার জুম':'ডিজিটাল ক্রপ'},ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
+  var z=hardwareZoomActive?1:(zoom===0.5?1:zoom),out=[],how={m:hardwareZoomActive?'ক্যামেরার হার্ডওয়্যার জুম':'ডিজিটাল ক্রপ',sourceW:0,sourceH:0},ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
   var n=S.mq===0?1:(S.mq===1?(z>=2?3:1):(z>=2?5:3));
   if(S.hdr===2&&ec){lo=Math.max(ec.min,-2);hi=Math.min(ec.max,2);hdr=(lo<=-.9&&hi>=.9)}
   var nativeMode=false;
@@ -638,9 +638,21 @@ async function render(fr,z,how){
       info.gpu+=' · Real-ESRGAN AI 4x';
     }else info.gpu+=' · AI ব্যর্থ, সাধারণ ছবি রাখা হয়েছে';
   }else if(S.ai)info.gpu+=' · AI-এর জন্য Android APK প্রয়োজন';
+  // Keep output pixel dimensions equal to the full still-photo dimensions at every digital zoom.
+  // This is an upscale of the zoom crop, not recovered optical detail.
+  var targetW=fr.length?0:0;
+  var outW=how.sourceW||0,outH=how.sourceH||0;
+  if(S.full&&outW>0&&outH>0&&outW*outH<=20000000&&(c.width!==outW||c.height!==outH)){
+    try{
+      var up=mk(outW,outH),ux=up.getContext('2d');
+      ux.imageSmoothingEnabled=true;ux.imageSmoothingQuality='high';
+      ux.drawImage(c,0,0,outW,outH);
+      c=up;info.gpu+=' · ১৬MP আউটপুট আপস্কেল';
+    }catch(upErr){info.gpu+=' · পূর্ণ MP আপস্কেল ব্যর্থ'}
+  }
   var blob=await new Promise(function(r){c.toBlob(r,'image/jpeg',.98)});
   var d=new Date(),name='ZoomCam_'+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+'_'+pad(d.getHours())+pad(d.getMinutes())+pad(d.getSeconds())+'.jpg';
-  var text='জুম '+(z===1?zoom:z)+'x'+(hardwareZoomActive?' · হার্ডওয়্যার জুম':' · ডিজিটাল ক্রপ')+' · নয়েজ কমানো '+S.nr+'%'+(lowLight>.25?' (লো-লাইট বুস্ট)':'')+(aiUsed?' · AI 4x':'')+' · আউটপুট '+c.width+'×'+c.height+' ('+(c.width*c.height/1e6).toFixed(1)+'MP) · মূল '+W+'×'+H+' ('+how+')'+(how.captureError?' · still capture failed: '+how.captureError:'')+' · ফ্রেম মেশানো: '+mergedN+info.hdr+info.gpu+info.bg;
+  var text='জুম '+(z===1?zoom:z)+'x'+(hardwareZoomActive?' · হার্ডওয়্যার জুম':' · ডিজিটাল ক্রপ')+' · নয়েজ কমানো '+S.nr+'%'+(lowLight>.25?' (লো-লাইট বুস্ট)':'')+(aiUsed?' · AI 4x':'')+' · আউটপুট '+c.width+'×'+c.height+' ('+(c.width*c.height/1e6).toFixed(1)+'MP) · মূল '+W+'×'+H+(how.sourceW?' · সেন্সর স্টিল '+how.sourceW+'×'+how.sourceH:'')+' ('+how+')'+(how.captureError?' · still capture failed: '+how.captureError:'')+' · ফ্রেম মেশানো: '+mergedN+info.hdr+info.gpu+info.bg;
   var rec={name:name,time:+d,info:text,thumb:await thumbOf(c)};
   if(S.as||NATIVE){
     if(NATIVE){var id=await nativeSave(blob,name);if(id){rec.mid=id;rec.info+=' · গ্যালারিতে সেভ (Pictures/ZoomCam)'}else{rec.blob=blob;rec.info+=' · গ্যালারিতে সেভ হয়নি'}}
