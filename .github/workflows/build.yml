@@ -16,7 +16,7 @@ jobs:
           java-version: '17'
       - uses: android-actions/setup-android@v3
       - name: Android SDK প্ল্যাটফর্ম
-        run: yes | sdkmanager "platforms;android-34" "build-tools;34.0.0"
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0" || true
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
