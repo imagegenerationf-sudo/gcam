@@ -602,7 +602,7 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public boolean superResolve(final String jpegBase64) {
+        public boolean superResolve(final String requestId, final String jpegBase64) {
             try {
                 new Thread(new Runnable() {
                     @Override public void run() {
@@ -632,7 +632,7 @@ public class MainActivity extends Activity {
                         final String error = failure;
                         runOnUiThread(new Runnable() {
                             @Override public void run() {
-                                if (web != null) web.evaluateJavascript("window.__zcAiDone(" + JSONObject.quote(payload) + "," + JSONObject.quote(error) + ")", null);
+                                if (web != null) web.evaluateJavascript("window.__zcAiDone(" + JSONObject.quote(requestId) + "," + JSONObject.quote(payload) + "," + JSONObject.quote(error) + ")", null);
                             }
                         });
                     }
