@@ -284,7 +284,7 @@ async function shoot(){
     if(useNativeStill){await sleep(250);await start()}
     busy=false;$('#snap').disabled=false;
   }
-  if(out.length)enqueue(out,z,how.m);
+  if(out.length)enqueue(out,z,how);
 }
 $('#snap').onclick=shoot;
 $('#file').onchange=async function(e){
@@ -663,7 +663,7 @@ async function render(fr,z,how){
   }
   var blob=await new Promise(function(r){c.toBlob(r,'image/jpeg',.98)});
   var d=new Date(),name='ZoomCam_'+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+'_'+pad(d.getHours())+pad(d.getMinutes())+pad(d.getSeconds())+'.jpg';
-  var text='জুম '+(z===1?zoom:z)+'x'+(hardwareZoomActive?' · হার্ডওয়্যার জুম':' · ডিজিটাল ক্রপ')+' · নয়েজ কমানো '+S.nr+'%'+(lowLight>.25?' (লো-লাইট বুস্ট)':'')+(aiUsed?' · AI 4x':'')+' · আউটপুট '+c.width+'×'+c.height+' ('+(c.width*c.height/1e6).toFixed(1)+'MP) · মূল '+W+'×'+H+(how.sourceW?' · সেন্সর স্টিল '+how.sourceW+'×'+how.sourceH:'')+' ('+how+')'+(how.captureError?' · still capture failed: '+how.captureError:'')+' · ফ্রেম মেশানো: '+mergedN+info.hdr+info.gpu+info.bg;
+  var text='জুম '+(z===1?zoom:z)+'x'+(hardwareZoomActive?' · হার্ডওয়্যার জুম':' · ডিজিটাল ক্রপ')+' · নয়েজ কমানো '+S.nr+'%'+(lowLight>.25?' (লো-লাইট বুস্ট)':'')+(aiUsed?' · AI 4x':'')+' · আউটপুট '+c.width+'×'+c.height+' ('+(c.width*c.height/1e6).toFixed(1)+'MP) · মূল '+W+'×'+H+(how.sourceW?' · সেন্সর স্টিল '+how.sourceW+'×'+how.sourceH:'')+' ('+(how.m||how)+')'+(how.captureError?' · still capture failed: '+how.captureError:'')+' · ফ্রেম মেশানো: '+mergedN+info.hdr+info.gpu+info.bg;
   var rec={name:name,time:+d,info:text,thumb:await thumbOf(c)};
   if(S.as||NATIVE){
     if(NATIVE){var id=await nativeSave(blob,name);if(id){rec.mid=id;rec.info+=' · গ্যালারিতে সেভ (Pictures/ZoomCam)'}else{rec.blob=blob;rec.info+=' · গ্যালারিতে সেভ হয়নি'}}
