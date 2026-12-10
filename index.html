@@ -666,19 +666,13 @@ async function render(fr,z,how){
     var aiResult=await runNativeAi(c),aiBitmap=aiResult.bitmap;
     if(aiBitmap){
       var targetW=how.sourceW||c.width,targetH=how.sourceH||c.height;
-      var aiCanvas=mk(targetW,targetH),aiCtx=aiCanvas.getContext('2d');
-      aiCtx.imageSmoothingEnabled=true;aiCtx.imageSmoothingQuality='high';
-      // Preserve the enhanced multi-frame source as the base image. The GAN
-      // output is only a very light 8% overlay to avoid replacing real captured
-      // edges/textures with invented or over-smoothed detail.
-      aiCtx.drawImage(c,0,0,targetW,targetH);
-      aiCtx.globalAlpha=.08;
-      aiCtx.drawImage(aiBitmap,0,0,targetW,targetH);
-      aiCtx.globalAlpha=1;
+      // Safety rollback: do not composite unvalidated GAN pixels into the
+      // user's photograph. Preserve the original multi-frame fused/enhanced
+      // image exactly; keep the inference result diagnostic-only until quality
+      // is validated on-device against real crops.
       aiBitmap.close();
-      c=aiCanvas;aiUsed=true;
-      info.gpu+=' · GAN Detail Reconstruction 4x (8% AI overlay; source protected)';
-      msg('AI Detail Reconstruction সম্পন্ন — মূল ডিটেইল সংরক্ষিত');
+      info.gpu+=' · AI গণনা সম্পন্ন, ফলাফল প্রয়োগ হয়নি (মূল ছবি সুরক্ষিত)';
+      msg('AI ফলাফল যাচাই না হওয়া পর্যন্ত মূল ছবি রাখা হয়েছে');
     }else{
       var reason=aiResult.error||'অজানা AI ত্রুটি';
       info.gpu+=' · AI ব্যর্থ: '+reason;
