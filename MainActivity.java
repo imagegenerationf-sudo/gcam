@@ -400,6 +400,208 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String captureBurst(int requestedCount) {
+            if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return "[]";
+            final int count = Math.max(1, Math.min(5, requestedCount));
+            final CameraManager manager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+            final HandlerThread thread = new HandlerThread("ZoomCam-Camera2");
+            thread.start();
+            final Handler handler = new Handler(thread.getLooper());
+            final CountDownLatch sessionReady = new CountDownLatch(1);
+            final CountDownLatch focusReady = new CountDownLatch(1);
+            final CountDownLatch imageReady = new CountDownLatch(count);
+            final List<String> jpegs = Collections.synchronizedList(new ArrayList<String>());
+            final AtomicReference<CameraDevice> deviceRef = new AtomicReference<>();
+            final AtomicReference<CameraCaptureSession> sessionRef = new AtomicReference<>();
+            final AtomicReference<ImageReader> readerRef = new AtomicReference<>();
+            SurfaceTexture texture = null;
+            Surface previewSurface = null;
+            try {
+                String selected = null;
+                double best = Double.MAX_VALUE;
+                for (String id : manager.getCameraIdList()) {
+                    CameraCharacteristics cc = manager.getCameraCharacteristics(id);
+                    Integer facing = cc.get(CameraCharacteristics.LENS_FACING);
+                    if (facing == null || facing != CameraCharacteristics.LENS_FACING_BACK) continue;
+                    float[] focal = cc.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+                    SizeF physical = cc.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+                    if (focal == null || focal.length == 0 || physical == null) continue;
+                    double diagonal = Math.sqrt(physical.getWidth()*physical.getWidth()+physical.getHeight()*physical.getHeight());
+                    double eq = focal[0] * 43.27 / diagonal;
+                    double score = (eq >= 19 && eq <= 38) ? Math.abs(eq-26) : 100+Math.abs(eq-26);
+                    if (score < best) { best=score; selected=id; }
+                }
+                if (selected == null) return "[]";
+                final CameraCharacteristics chars = manager.getCameraCharacteristics(selected);
+                android.hardware.camera2.params.StreamConfigurationMap map =
+                    chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+                if (map == null) return "";
+                Size[] jpegSizes = map.getOutputSizes(ImageFormat.JPEG);
+                Size[] previewSizes = map.getOutputSizes(SurfaceTexture.class);
+                if (jpegSizes == null || jpegSizes.length == 0 || previewSizes == null || previewSizes.length == 0) return "";
+                // Prefer the sensor's native ~16MP binned JPEG mode. Some
+                // phones advertise a 64MP remosaic mode first, while the
+                // normal full-quality still mode is around 16MP.
+                Size chosenStill = null;
+                double chosenScore = Double.MAX_VALUE;
+                for (Size candidate : jpegSizes) {
+                    double mp = ((double)candidate.getWidth()*candidate.getHeight())/1000000.0;
+                    if (mp > 20.0) continue;
+                    double aspect = (double)candidate.getWidth()/candidate.getHeight();
+                    double score = Math.abs(mp-16.0) + Math.abs(aspect-(4.0/3.0))*8.0;
+                    if (score < chosenScore) { chosenScore=score; chosenStill=candidate; }
+                }
+                if (chosenStill == null) {
+                    chosenStill = jpegSizes[0];
+                    for (Size candidate : jpegSizes) {
+                        if ((long)candidate.getWidth()*candidate.getHeight() >
+                            (long)chosenStill.getWidth()*chosenStill.getHeight()) chosenStill=candidate;
+                    }
+                }
+                final Size stillSize = chosenStill;
+                Size previewSize = previewSizes[0];
+                for (Size candidate : previewSizes) {
+                    if (candidate.getWidth() <= 1280 && candidate.getHeight() <= 720 &&
+                        (long)candidate.getWidth()*candidate.getHeight() >
+                        (long)previewSize.getWidth()*previewSize.getHeight()) previewSize = candidate;
+                }
+                final ImageReader reader = ImageReader.newInstance(stillSize.getWidth(), stillSize.getHeight(), ImageFormat.JPEG, count + 1);
+                readerRef.set(reader);
+                reader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
+                    @Override public void onImageAvailable(ImageReader source) {
+                        Image image = null;
+                        try {
+                            image = source.acquireNextImage();
+                            if (image != null) {
+                                java.nio.ByteBuffer buffer = image.getPlanes()[0].getBuffer();
+                                byte[] data = new byte[buffer.remaining()];
+                                buffer.get(data);
+                                jpegs.add(Base64.encodeToString(data, Base64.NO_WRAP));
+                            }
+                        } catch (Exception ignored) {
+                        } finally {
+                            if (image != null) image.close();
+                            imageReady.countDown();
+                        }
+                    }
+                }, handler);
+                texture = new SurfaceTexture(0);
+                texture.setDefaultBufferSize(previewSize.getWidth(), previewSize.getHeight());
+                previewSurface = new Surface(texture);
+                final Surface finalPreviewSurface = previewSurface;
+                manager.openCamera(selected, new CameraDevice.StateCallback() {
+                    @Override public void onOpened(CameraDevice camera) {
+                        deviceRef.set(camera);
+                        try {
+                            camera.createCaptureSession(Arrays.asList(finalPreviewSurface, reader.getSurface()),
+                                new CameraCaptureSession.StateCallback() {
+                                    @Override public void onConfigured(CameraCaptureSession session) {
+                                        sessionRef.set(session);
+                                        try {
+                                            CaptureRequest.Builder preview = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                                            preview.addTarget(finalPreviewSurface);
+                                            preview.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
+                                            preview.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
+                                            preview.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO);
+                                            int[] afModes = chars.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
+                                            boolean afSet = false;
+                                            if (afModes != null) {
+                                                for (int mode : afModes) {
+                                                    if (mode == CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) {
+                                                        preview.set(CaptureRequest.CONTROL_AF_MODE, mode); afSet = true; break;
+                                                    }
+                                                }
+                                                if (!afSet) for (int mode : afModes) {
+                                                    if (mode == CaptureRequest.CONTROL_AF_MODE_AUTO) {
+                                                        preview.set(CaptureRequest.CONTROL_AF_MODE, mode); afSet = true; break;
+                                                    }
+                                                }
+                                            }
+                                            final boolean hasAf = afSet;
+                                            session.setRepeatingRequest(preview.build(), new CameraCaptureSession.CaptureCallback() {
+                                                @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest r, android.hardware.camera2.TotalCaptureResult result) {
+                                                    Integer af = result.get(CaptureResult.CONTROL_AF_STATE);
+                                                    if (!hasAf || af == null ||
+                                                        af == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED ||
+                                                        af == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED ||
+                                                        af == CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED) focusReady.countDown();
+                                                }
+                                            }, handler);
+                                            sessionReady.countDown();
+                                        } catch (Exception e) { sessionReady.countDown(); focusReady.countDown(); }
+                                    }
+                                    @Override public void onConfigureFailed(CameraCaptureSession session) {
+                                        sessionReady.countDown(); focusReady.countDown();
+                                    }
+                                }, handler);
+                        } catch (Exception e) { sessionReady.countDown(); focusReady.countDown(); }
+                    }
+                    @Override public void onDisconnected(CameraDevice camera) { camera.close(); sessionReady.countDown(); focusReady.countDown(); }
+                    @Override public void onError(CameraDevice camera, int error) { camera.close(); sessionReady.countDown(); focusReady.countDown(); }
+                }, handler);
+                if (!sessionReady.await(12, TimeUnit.SECONDS)) return "";
+                CameraCaptureSession session = sessionRef.get();
+                CameraDevice device = deviceRef.get();
+                if (session == null || device == null) return "";
+                // Allow continuous AF/AE to settle on the preview stream before the still.
+                focusReady.await(5, TimeUnit.SECONDS);
+                CaptureRequest.Builder still = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
+                still.addTarget(reader.getSurface());
+                still.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
+                still.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
+                still.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO);
+                int[] stillAfModes = chars.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
+                if (stillAfModes != null) {
+                    for (int mode : stillAfModes) {
+                        if (mode == CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) {
+                            still.set(CaptureRequest.CONTROL_AF_MODE, mode); break;
+                        }
+                    }
+                }
+                int[] oisModes = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION);
+                if (oisModes != null) for (int mode : oisModes) {
+                    if (mode == CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON) {
+                        still.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, mode); break;
+                    }
+                }
+                int[] nrModes = chars.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES);
+                if (nrModes != null) for (int mode : nrModes) {
+                    if (mode == CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY) {
+                        still.set(CaptureRequest.NOISE_REDUCTION_MODE, mode); break;
+                    }
+                }
+                int[] edgeModes = chars.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES);
+                if (edgeModes != null) for (int mode : edgeModes) {
+                    if (mode == CaptureRequest.EDGE_MODE_HIGH_QUALITY) {
+                        still.set(CaptureRequest.EDGE_MODE, mode); break;
+                    }
+                }
+                Integer orientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION);
+                if (orientation != null) still.set(CaptureRequest.JPEG_ORIENTATION, orientation);
+                for (int shot = 0; shot < count; shot++) {
+                    session.capture(still.build(), new CameraCaptureSession.CaptureCallback() {}, handler);
+                    if (shot < count - 1) Thread.sleep(90);
+                }
+                if (!imageReady.await(25, TimeUnit.SECONDS)) return "[]";
+                JSONArray frames = new JSONArray();
+                synchronized (jpegs) { for (String frame : jpegs) frames.put(frame); }
+                return frames.toString();
+            } catch (Exception e) {
+                return "";
+            } finally {
+                CameraCaptureSession session = sessionRef.get();
+                if (session != null) try { session.close(); } catch (Exception ignored) {}
+                CameraDevice device = deviceRef.get();
+                if (device != null) try { device.close(); } catch (Exception ignored) {}
+                ImageReader reader = readerRef.get();
+                if (reader != null) try { reader.close(); } catch (Exception ignored) {}
+                if (previewSurface != null) try { previewSurface.release(); } catch (Exception ignored) {}
+                if (texture != null) try { texture.release(); } catch (Exception ignored) {}
+                handler.post(new Runnable() { @Override public void run() { thread.quitSafely(); } });
+            }
+        }
+
+        @JavascriptInterface
         public boolean superResolve(final String jpegBase64) {
             try {
                 new Thread(new Runnable() {
