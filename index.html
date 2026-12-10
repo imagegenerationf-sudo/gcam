@@ -226,13 +226,13 @@ async function setExp(val){
   try{await track.applyConstraints({advanced:[{exposureCompensation:val}]})}catch(e){}
   await sleep(450);
 }
-async function oneFrame(t,z,out,how){
+async function oneFrame(t,z,out,how,encodedOverride){
   var b=null,nativeShot=false,hardwareCrop=hardwareZoomActive&&!how.nativeCamera2;
   // Android APK: use a full-resolution Camera2 JPEG, captured with a live
   // preview surface and continuous autofocus. Never silently substitute a
   // 2MP WebView preview if the native still capture fails.
   if(how.nativeCamera2&&NATIVE&&ZC&&typeof ZC.capture==='function'){
-    var encoded=ZC.capture();
+    var encoded=encodedOverride||ZC.capture();
     if(!encoded)throw new Error('Camera2 পূর্ণ রেজোলিউশন ছবি দিতে পারেনি');
     var raw=atob(encoded),bytes=new Uint8Array(raw.length);
     for(var bi=0;bi<raw.length;bi++)bytes[bi]=raw.charCodeAt(bi);
@@ -273,7 +273,15 @@ async function shoot(){
     if(useNativeStill){msg('Camera2 পূর্ণ রেজোলিউশন ছবি তুলছে — অটোফোকাস স্থির হওয়া পর্যন্ত অপেক্ষা করুন…');await sleep(350)}
     else msg('Preview camera দিয়ে ছবি তোলা হচ্ছে — ফোকাস স্থির হতে দিন…');
     if(hdr)await setExp(0);
-    for(i=0;i<n;i++){await oneFrame(0,z,out,how);if(i<n-1)await sleep(180);}
+    var burstFrames=null;
+    if(useNativeStill&&n>1&&typeof ZC.captureBurst==='function'){
+      try{burstFrames=JSON.parse(ZC.captureBurst(n));if(!Array.isArray(burstFrames)||burstFrames.length!==n)burstFrames=null}
+      catch(burstError){burstFrames=null}
+    }
+    for(i=0;i<n;i++){
+      await oneFrame(0,z,out,how,burstFrames?burstFrames[i]:null);
+      if(i<n-1&&!burstFrames)await sleep(180);
+    }
     if(hdr){
       await setExp(lo);await oneFrame(-1,z,out,how);
       await setExp(hi);await oneFrame(1,z,out,how);
