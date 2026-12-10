@@ -693,7 +693,12 @@ public class MainActivity extends Activity {
                 List<Integer> xs = tileStarts(w), ys = tileStarts(h);
                 float[] pixels = new float[tile * tile * 3];
                 ByteBuffer in = ByteBuffer.allocateDirect(pixels.length * 4).order(ByteOrder.nativeOrder());
-                ByteBuffer out = ByteBuffer.allocateDirect(3 * 512 * 512 * 4).order(ByteOrder.nativeOrder());
+                // Size the output buffer from the model tensor rather than assuming
+                // a fixed allocation. TFLite may update the buffer limit after run().
+                int outputBytes = interpreter.getOutputTensor(0).numBytes();
+                if (outputBytes < 3 * 512 * 512 * 4)
+                    throw new IllegalStateException("AI output tensor buffer too small: " + outputBytes + " bytes");
+                ByteBuffer out = ByteBuffer.allocateDirect(outputBytes).order(ByteOrder.nativeOrder());
                 for (int yi = 0; yi < ys.size(); yi++) {
                     int y = ys.get(yi);
                     for (int xi = 0; xi < xs.size(); xi++) {
@@ -709,9 +714,17 @@ public class MainActivity extends Activity {
                             pixels[p++] = (color & 255) / 255.0f;
                         }
                         in.rewind(); in.asFloatBuffer().put(pixels);
-                        out.rewind();
+                        in.rewind();
+                        out.clear();
                         interpreter.run(in, out);
+                        // Some TFLite delegates leave the output ByteBuffer limit at
+                        // zero. Reset position AND limit before creating the FloatBuffer.
+                        out.clear();
                         FloatBuffer values = out.asFloatBuffer();
+                        int requiredValues = 3 * 512 * 512;
+                        if (values.remaining() < requiredValues)
+                            throw new IllegalStateException("AI output buffer has " + values.remaining() +
+                                " floats; expected at least " + requiredValues);
                         int[] rgb = new int[512 * 512];
                         // TFLite exports may store RGB output as NHWC or NCHW.
                         // Read channels according to the actual tensor shape.
