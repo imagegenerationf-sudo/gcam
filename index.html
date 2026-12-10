@@ -94,7 +94,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 </section>
 
 <aside id="set" class="sheet hide" aria-label="সেটিংস">
-  <label>AI সুপার রেজল্যুশন (৪x) <input type="checkbox" id="ai"></label>
+  <label>AI Detail Reconstruction (৪x) <input type="checkbox" id="ai"></label>
   <label>নয়েজ কমানো <input type="range" id="nr" min="0" max="100"></label>
   <label>ডিটেইল শার্পনেস <input type="range" id="sh" min="0" max="100"></label>
   <label>ফেস স্মুদের মাত্রা <input type="range" id="fs" min="0" max="100"></label>
@@ -111,9 +111,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 var $=function(s){return document.querySelector(s)};
 var NATIVE=!!window.ZC;
 var v=$('#v'),zoom=1,facing='environment',stream=null,track=null,ic=null,caps={},busy=false,cur=null,photoSet,photoOK=true,pend=0,qp=Promise.resolve(),okT=null,gerr='',lensDevices={main:null,wide:null},lensWarning='',hardwareZoomActive=false;
-var S={nr:48,sh:38,fs:18,fsOn:0,bl:65,mq:1,as:1,hdr:0,pt:1,full:1,ai:0};
-try{var sv=JSON.parse(localStorage.getItem('zc5'));if(!sv){sv=JSON.parse(localStorage.getItem('zc4'));if(sv&&sv.nr<=25)sv.nr=48}if(sv)for(var kk in sv)S[kk]=sv[kk]}catch(e){}
-function store(){try{localStorage.setItem('zc5',JSON.stringify(S))}catch(e){}}
+var S={nr:42,sh:42,fs:18,fsOn:0,bl:65,mq:2,as:1,hdr:0,pt:1,full:1,ai:1};
+try{var sv=JSON.parse(localStorage.getItem('zc6'));if(!sv){sv=JSON.parse(localStorage.getItem('zc5'))||JSON.parse(localStorage.getItem('zc4'));if(sv){sv.mq=2;sv.ai=1}}if(sv)for(var kk in sv)S[kk]=sv[kk]}catch(e){}
+function store(){try{localStorage.setItem('zc6',JSON.stringify(S))}catch(e){}}
 function msg(t){$('#msg').textContent=t}
 function mk(w,h){var c=document.createElement('canvas');c.width=w;c.height=h;return c}
 var sleep=function(ms){return new Promise(function(r){setTimeout(r,ms)})};
@@ -267,7 +267,7 @@ async function shoot(){
   var ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
   // Native Camera2 capture uses one properly focused full-resolution still.
   // Browser ImageCapture retains multi-frame/HDR processing on non-native builds.
-  var n=useNativeStill?(z>=2?(S.mq===2?5:3):1):(S.mq===0?1:(S.mq===1?(z>=2?3:1):(z>=2?5:3)));
+  var n=useNativeStill?(S.mq===0?1:(z>=2?(S.mq===2?5:3):(S.mq===2?3:2))):(S.mq===0?1:(S.mq===1?(z>=2?3:2):(z>=2?5:3)));
   if(!useNativeStill&&S.hdr===2&&ec){lo=Math.max(ec.min,-2);hi=Math.min(ec.max,2);hdr=(lo<=-.9&&hi>=.9)}
   try{
     if(useNativeStill){msg('Camera2 পূর্ণ রেজোলিউশন ছবি তুলছে — অটোফোকাস স্থির হওয়া পর্যন্ত অপেক্ষা করুন…');await sleep(350)}
@@ -358,10 +358,10 @@ function merge(fr,ow,oh){
       pax.drawImage(ref,sx*cw/gw,sy*ch/gh,ww*cw/gw,hh*ch/gh,0,0,ww,hh);
       pbx.drawImage(o.c,sx*cw/gw,sy*ch/gh,ww*cw/gw,hh*ch/gh,0,0,ww,hh);
       var local=shift(gray(pa,ww,hh),gray(pb,ww,hh),ww,hh,Math.min(4,Math.floor(Math.min(ww,hh)/8)));
-      if(local.e>.085)continue;
+      if(local.e>.065)continue;
       var dx=local.dx*cw/gw,dy=local.dy*ch/gh;
       var dx0=sx*cw/gw,dy0=sy*ch/gh,dw=ww*cw/gw,dh=hh*ch/gh;
-      x.globalAlpha=.32;
+      x.globalAlpha=Math.max(.10,Math.min(.30,.30*(1-local.e/.065)));
       x.drawImage(o.c,dx0+dx,dy0+dy,dw,dh,dx0,dy0,dw,dh);
       x.globalAlpha=1;accepted++;used++;
     }
@@ -433,9 +433,12 @@ function glInit(){
       'vec3 b=(texture2D(t,v+vec2(px.x,0.)).rgb+texture2D(t,v-vec2(px.x,0.)).rgb+texture2D(t,v+vec2(0.,px.y)).rgb+texture2D(t,v-vec2(0.,px.y)).rgb+c*2.)/6.;'+
       'vec3 l=texture2D(lo,v).rgb;float L=dot(l,vec3(.299,.587,.114));'+
       'float g=L<.42?pow(.42/max(L,.08),.4):(L>.72?pow(.72/L,.5):1.);g=mix(1.,g,hd);'+
-      'c*=g;b*=g;l*=g;c+=(c-b)*sh;'+
+      'c*=g;b*=g;l*=g;'+
+      'float Y=dot(c,vec3(.299,.587,.114));float lift=.026*(1.-smoothstep(.08,.46,L))*(1.-Y);float roll=.085*smoothstep(.72,.99,Y)*Y;'+
+      'float target=clamp(Y+lift-roll,0.,1.);float gain=clamp(target/max(Y,.035),.82,1.30);c*=mix(1.,gain,.72);b*=mix(1.,gain,.72);l*=mix(1.,gain,.72);'+
+      'vec3 detail=c-b;float edge=smoothstep(.006,.060,length(detail));c+=detail*sh*edge;'+
       'float m=texture2D(sk,v).r;vec3 d=abs(c-l);float e=1.-smoothstep(0.,.09,max(d.r,max(d.g,d.b)));'+
-      'c=mix(c,l,fs*m*e);gl_FragColor=vec4(clamp(c,0.,1.),1.);}';
+      'c=mix(c,l,fs*m*e);float y2=dot(c,vec3(.299,.587,.114));c=mix(vec3(y2),c,1.025);gl_FragColor=vec4(clamp(c,0.,1.),1.);}';
     function sh(t,s){var o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(o));return o}
     function prog(f){var p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,vs));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,f));gl.bindAttribLocation(p,0,'p');gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error('link');return p}
     var P1=prog(f1),P2=prog(f2),buf=gl.createBuffer();
@@ -638,7 +641,7 @@ async function render(fr,z,how){
   var meanLum=lum/Math.max(1,Math.ceil(pxN/3)),lowLight=Math.max(0,Math.min(1,(.42-meanLum)/.42));
   // Edge-preserving bilateral denoise: moderate default, stronger in low light; keeps luminance edges by weighting nearby pixels against the center pixel.
   // The higher threshold targets sensor grain while preserving strong text, hair and object boundaries.
-  var denoiseSigma=Math.max(.012,Math.min(.105,.014+(S.nr/100)*(.035+.060*lowLight)+.005*Math.max(0,z-1)));
+  var denoiseSigma=Math.max(.010,Math.min(.078,.010+(S.nr/100)*(.026+.042*lowLight)+.003*Math.max(0,z-1)));
   var ok=false;
   try{
     ok=enhance(c,{lo:lo,sk:skinMap(c,mc,sw,sh),step:Math.max(1,z*.7),sr:denoiseSigma,sh:S.sh/100*.85,fs:S.fsOn?S.fs/100*.55:0,hd:S.hdr===2?.55:0});
