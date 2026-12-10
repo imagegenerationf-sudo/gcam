@@ -647,9 +647,11 @@ public class MainActivity extends Activity {
         private Bitmap runRealEsrgan(Bitmap original) throws Exception {
             final int tile = 128, scale = 4, overlap = 16;
             int ow = original.getWidth(), oh = original.getHeight();
-            // Cap the AI input to one megapixel to keep the 4x output within
-            // a practical memory budget on mid-range phones.
-            double factor = Math.min(1.0, Math.sqrt(900000.0 / ((double)ow * oh)));
+            // Keep AI inference practical on mid-range devices such as Galaxy A53.
+            // A 256x256-class input requires only a few 128px tiles instead of
+            // ~100 tiles for a full 1MP image, avoiding multi-minute CPU inference.
+            final double maxAiPixels = 65536.0;
+            double factor = Math.min(1.0, Math.sqrt(maxAiPixels / ((double)ow * oh)));
             int contentW = Math.max(1, (int)Math.round(ow * factor));
             int contentH = Math.max(1, (int)Math.round(oh * factor));
             int w = Math.max(128, ((contentW + 127) / 128) * 128);
@@ -661,7 +663,7 @@ public class MainActivity extends Activity {
             if (contentW != ow || contentH != oh) original.recycle();
 
             Interpreter.Options options = new Interpreter.Options();
-            options.setNumThreads(2);
+            options.setNumThreads(4);
             AssetFileDescriptor afd = getAssets().openFd("Real-ESRGAN-General-x4v3.tflite");
             FileInputStream modelStream = new FileInputStream(afd.getFileDescriptor());
             FileChannel modelChannel = modelStream.getChannel();
@@ -766,7 +768,9 @@ public class MainActivity extends Activity {
             List<Integer> starts = new ArrayList<>();
             if (length <= 128) { starts.add(0); return starts; }
             int last = length - 128;
-            for (int p = 0; p < last; p += 96) starts.add(p);
+            // Non-overlapping tiles: minimizes CPU inference count and prevents
+            // the previous 96px stride from creating ~100 model invocations.
+            for (int p = 0; p < last; p += 128) starts.add(p);
             if (starts.isEmpty() || starts.get(starts.size() - 1) != last) starts.add(last);
             return starts;
         }
