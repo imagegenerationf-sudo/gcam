@@ -607,31 +607,39 @@ public class MainActivity extends Activity {
                 new Thread(new Runnable() {
                     @Override public void run() {
                         String encoded = "";
+                        String failure = "";
                         Bitmap source = null, result = null;
                         try {
                             byte[] input = Base64.decode(jpegBase64, Base64.DEFAULT);
                             source = BitmapFactory.decodeByteArray(input, 0, input.length);
-                            if (source != null) {
-                                result = runRealEsrgan(source);
-                                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                                result.compress(Bitmap.CompressFormat.JPEG, 94, out);
-                                encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
-                            }
-                        } catch (Throwable ignored) {
+                            if (source == null) throw new IllegalStateException("AI input JPEG decode failed");
+                            result = runRealEsrgan(source);
+                            if (result == null) throw new IllegalStateException("AI model returned an empty image");
+                            ByteArrayOutputStream out = new ByteArrayOutputStream();
+                            if (!result.compress(Bitmap.CompressFormat.JPEG, 94, out))
+                                throw new IllegalStateException("AI JPEG encoding failed");
+                            encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+                        } catch (Throwable e) {
+                            String message = e.getMessage();
+                            failure = e.getClass().getSimpleName() + (message == null ? "" : ": " + message);
+                            if (failure.length() > 180) failure = failure.substring(0, 180);
+                            android.util.Log.e("ZoomCam-AI", "Real-ESRGAN inference failed", e);
                         } finally {
                             if (result != null && !result.isRecycled()) result.recycle();
                             if (source != null && !source.isRecycled()) source.recycle();
                         }
                         final String payload = encoded;
+                        final String error = failure;
                         runOnUiThread(new Runnable() {
                             @Override public void run() {
-                                if (web != null) web.evaluateJavascript("window.__zcAiDone(" + JSONObject.quote(payload) + ")", null);
+                                if (web != null) web.evaluateJavascript("window.__zcAiDone(" + JSONObject.quote(payload) + "," + JSONObject.quote(error) + ")", null);
                             }
                         });
                     }
                 }, "ZoomCam-AI-SR").start();
                 return true;
             } catch (Throwable e) {
+                android.util.Log.e("ZoomCam-AI", "Could not start AI worker", e);
                 return false;
             }
         }
@@ -662,9 +670,22 @@ public class MainActivity extends Activity {
             try {
                 int[] inShape = interpreter.getInputTensor(0).shape();
                 int[] outShape = interpreter.getOutputTensor(0).shape();
-                if (inShape.length != 4 || inShape[1] != 128 || inShape[2] != 128 || inShape[3] != 3 ||
-                    outShape.length != 4 || outShape[1] != 512 || outShape[2] != 512 || outShape[3] != 3) {
-                    throw new IllegalStateException("Unsupported Real-ESRGAN tensor shape");
+                boolean outputNhwc = outShape.length == 4 && outShape[0] == 1 &&
+                    outShape[1] == 512 && outShape[2] == 512 && outShape[3] == 3;
+                boolean outputNchw = outShape.length == 4 && outShape[0] == 1 &&
+                    outShape[1] == 3 && outShape[2] == 512 && outShape[3] == 512;
+                if (inShape.length != 4 || inShape[0] != 1 || inShape[1] != 128 ||
+                    inShape[2] != 128 || inShape[3] != 3) {
+                    throw new IllegalStateException("AI input tensor shape mismatch: " + java.util.Arrays.toString(inShape));
+                }
+                if (!outputNhwc && !outputNchw) {
+                    throw new IllegalStateException("AI output tensor shape unsupported: " + java.util.Arrays.toString(outShape));
+                }
+                if (!"FLOAT32".equals(interpreter.getInputTensor(0).dataType().toString()) ||
+                    !"FLOAT32".equals(interpreter.getOutputTensor(0).dataType().toString())) {
+                    throw new IllegalStateException("AI model tensor type is not FLOAT32 (input=" +
+                        interpreter.getInputTensor(0).dataType() + ", output=" +
+                        interpreter.getOutputTensor(0).dataType() + ")");
                 }
                 Bitmap output = Bitmap.createBitmap(w * 4, h * 4, Bitmap.Config.ARGB_8888);
                 Canvas canvas = new Canvas(output);
@@ -692,12 +713,16 @@ public class MainActivity extends Activity {
                         interpreter.run(in, out);
                         FloatBuffer values = out.asFloatBuffer();
                         int[] rgb = new int[512 * 512];
-                        // Qualcomm model output is NHWC: [1,512,512,3].
+                        // TFLite exports may store RGB output as NHWC or NCHW.
+                        // Read channels according to the actual tensor shape.
                         int plane = 512 * 512;
                         for (int q = 0; q < plane; q++) {
-                            int r = Math.max(0, Math.min(255, Math.round(values.get(q * 3) * 255f)));
-                            int g = Math.max(0, Math.min(255, Math.round(values.get(q * 3 + 1) * 255f)));
-                            int b = Math.max(0, Math.min(255, Math.round(values.get(q * 3 + 2) * 255f)));
+                            int ri = outputNhwc ? q * 3 : q;
+                            int gi = outputNhwc ? q * 3 + 1 : plane + q;
+                            int bi = outputNhwc ? q * 3 + 2 : plane * 2 + q;
+                            int r = Math.max(0, Math.min(255, Math.round(values.get(ri) * 255f)));
+                            int g = Math.max(0, Math.min(255, Math.round(values.get(gi) * 255f)));
+                            int b = Math.max(0, Math.min(255, Math.round(values.get(bi) * 255f)));
                             rgb[q] = 0xff000000 | (r << 16) | (g << 8) | b;
                         }
                         Bitmap tileBitmap = Bitmap.createBitmap(rgb, 512, 512, Bitmap.Config.ARGB_8888);
