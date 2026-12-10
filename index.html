@@ -600,26 +600,31 @@ function enqueue(fr,z,how){
   });
 }
 var aiWaiters=[];
-window.__zcAiDone=function(encoded){
+window.__zcAiDone=function(encoded,error){
   var q=aiWaiters.shift();
   if(!q)return;
-  if(!encoded){q.resolve(null);return}
+  if(!encoded){q.resolve(null,error||'AI মডেল কোনো আউটপুট দেয়নি');return}
   try{
     var raw=atob(encoded),bytes=new Uint8Array(raw.length);
     for(var i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
-    createImageBitmap(new Blob([bytes],{type:'image/jpeg'})).then(q.resolve).catch(function(){q.resolve(null)});
-  }catch(e){q.resolve(null)}
+    createImageBitmap(new Blob([bytes],{type:'image/jpeg'}))
+      .then(function(bitmap){q.resolve(bitmap,'')})
+      .catch(function(e){q.resolve(null,'AI ফলাফল ডিকোড হয়নি: '+String(e&&e.message||e))});
+  }catch(e){q.resolve(null,'AI ফলাফল পড়া যায়নি: '+String(e&&e.message||e))}
 };
 function runNativeAi(canvas){
-  if(!NATIVE||!ZC||typeof ZC.superResolve!=='function')return Promise.resolve(null);
+  if(!NATIVE||!ZC||typeof ZC.superResolve!=='function')return Promise.resolve({bitmap:null,error:'Android AI Bridge পাওয়া যায়নি'});
   return new Promise(function(resolve){
-    var timer=setTimeout(function(){var i=aiWaiters.indexOf(waiter);if(i>=0)aiWaiters.splice(i,1);resolve(null)},120000);
-    var waiter={resolve:function(bitmap){clearTimeout(timer);resolve(bitmap)}};
+    var waiter={resolve:function(bitmap,error){clearTimeout(timer);resolve({bitmap:bitmap,error:error||''})}};
+    var timer=setTimeout(function(){
+      var i=aiWaiters.indexOf(waiter);if(i>=0)aiWaiters.splice(i,1);
+      resolve({bitmap:null,error:'AI সময়সীমা অতিক্রম করেছে (১৮০ সেকেন্ড)'});
+    },180000);
     aiWaiters.push(waiter);
     try{
       var blob=canvas.toDataURL('image/jpeg',.94).split(',')[1];
-      if(!ZC.superResolve(blob)){aiWaiters.pop();clearTimeout(timer);resolve(null)}
-    }catch(e){aiWaiters.pop();clearTimeout(timer);resolve(null)}
+      if(!ZC.superResolve(blob)){aiWaiters.pop();clearTimeout(timer);resolve({bitmap:null,error:'Android AI worker শুরু করা যায়নি'})}
+    }catch(e){aiWaiters.pop();clearTimeout(timer);resolve({bitmap:null,error:'AI Bridge error: '+String(e&&e.message||e)})}
   });
 }
 async function render(fr,z,how){
@@ -655,7 +660,7 @@ async function render(fr,z,how){
   // reconstructed texture cannot completely replace captured scene information.
   if(S.ai&&NATIVE&&z>=2){
     msg('AI Generative Zoom চলছে — ডিটেইল পুনর্গঠন হচ্ছে…');
-    var aiBitmap=await runNativeAi(c);
+    var aiResult=await runNativeAi(c),aiBitmap=aiResult.bitmap;
     if(aiBitmap){
       var targetW=how.sourceW||c.width,targetH=how.sourceH||c.height;
       var aiCanvas=mk(targetW,targetH),aiCtx=aiCanvas.getContext('2d');
@@ -668,7 +673,12 @@ async function render(fr,z,how){
       aiCtx.globalAlpha=1;
       c=aiCanvas;aiUsed=true;
       info.gpu+=' · GAN Detail Reconstruction 4x (72% AI blend)';
-    }else info.gpu+=' · AI ব্যর্থ, মূল ফিউশন ছবি রাখা হয়েছে';
+      msg('AI Detail Reconstruction সম্পন্ন হয়েছে');
+    }else{
+      var reason=aiResult.error||'অজানা AI ত্রুটি';
+      info.gpu+=' · AI ব্যর্থ: '+reason;
+      msg('AI কাজ করেনি: '+reason);
+    }
   }else if(S.ai&&!NATIVE)info.gpu+=' · AI-এর জন্য Android APK প্রয়োজন';
   else if(S.ai&&z<2)info.gpu+=' · AI Zoom ২x থেকে সক্রিয়';
   // Keep output pixel dimensions equal to the full still-photo dimensions at every digital zoom.
