@@ -241,13 +241,26 @@ public class MainActivity extends Activity {
                 Size[] jpegSizes = map.getOutputSizes(ImageFormat.JPEG);
                 Size[] previewSizes = map.getOutputSizes(SurfaceTexture.class);
                 if (jpegSizes == null || jpegSizes.length == 0 || previewSizes == null || previewSizes.length == 0) return "";
-                Arrays.sort(jpegSizes, new Comparator<Size>() {
-                    @Override public int compare(Size a, Size b) {
-                        long aa=(long)a.getWidth()*a.getHeight(), bb=(long)b.getWidth()*b.getHeight();
-                        return Long.compare(bb, aa);
+                // Prefer the sensor's native ~16MP binned JPEG mode. Some
+                // phones advertise a 64MP remosaic mode first, while the
+                // normal full-quality still mode is around 16MP.
+                Size chosenStill = null;
+                double chosenScore = Double.MAX_VALUE;
+                for (Size candidate : jpegSizes) {
+                    double mp = ((double)candidate.getWidth()*candidate.getHeight())/1000000.0;
+                    if (mp > 20.0) continue;
+                    double aspect = (double)candidate.getWidth()/candidate.getHeight();
+                    double score = Math.abs(mp-16.0) + Math.abs(aspect-(4.0/3.0))*8.0;
+                    if (score < chosenScore) { chosenScore=score; chosenStill=candidate; }
+                }
+                if (chosenStill == null) {
+                    chosenStill = jpegSizes[0];
+                    for (Size candidate : jpegSizes) {
+                        if ((long)candidate.getWidth()*candidate.getHeight() >
+                            (long)chosenStill.getWidth()*chosenStill.getHeight()) chosenStill=candidate;
                     }
-                });
-                final Size stillSize = jpegSizes[0];
+                }
+                final Size stillSize = chosenStill;
                 Size previewSize = previewSizes[0];
                 for (Size candidate : previewSizes) {
                     if (candidate.getWidth() <= 1280 && candidate.getHeight() <= 720 &&
