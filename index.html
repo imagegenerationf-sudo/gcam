@@ -94,7 +94,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 </section>
 
 <aside id="set" class="sheet hide" aria-label="সেটিংস">
-  <label>AI Detail Reconstruction (৪x) <input type="checkbox" id="ai"></label>
+  <label>AI Generative Zoom (২x–৪x) <input type="checkbox" id="ai"></label>
   <label>নয়েজ কমানো <input type="range" id="nr" min="0" max="100"></label>
   <label>ডিটেইল শার্পনেস <input type="range" id="sh" min="0" max="100"></label>
   <label>ফেস স্মুদের মাত্রা <input type="range" id="fs" min="0" max="100"></label>
@@ -650,17 +650,27 @@ async function render(fr,z,how){
   await sleep(10);
   if(S.pt)softBg(c,mc,info);
   var aiUsed=false;
-  if(S.ai&&NATIVE){
-    msg('AI Super Resolution চলছে — একটু সময় লাগতে পারে…');
+  // Generative-style GAN super-resolution is reserved for meaningful digital zoom.
+  // Keep a clean copy of the merged crop and blend it back after AI inference so
+  // reconstructed texture cannot completely replace captured scene information.
+  if(S.ai&&NATIVE&&z>=2){
+    msg('AI Generative Zoom চলছে — ডিটেইল পুনর্গঠন হচ্ছে…');
     var aiBitmap=await runNativeAi(c);
     if(aiBitmap){
-      var aiCanvas=mk(aiBitmap.width,aiBitmap.height);
-      aiCanvas.getContext('2d').drawImage(aiBitmap,0,0);aiBitmap.close();
-      c.width=aiCanvas.width;c.height=aiCanvas.height;
-      c.getContext('2d').drawImage(aiCanvas,0,0);aiUsed=true;
-      info.gpu+=' · Real-ESRGAN AI 4x';
-    }else info.gpu+=' · AI ব্যর্থ, সাধারণ ছবি রাখা হয়েছে';
-  }else if(S.ai)info.gpu+=' · AI-এর জন্য Android APK প্রয়োজন';
+      var targetW=how.sourceW||c.width,targetH=how.sourceH||c.height;
+      var aiCanvas=mk(targetW,targetH),aiCtx=aiCanvas.getContext('2d');
+      aiCtx.imageSmoothingEnabled=true;aiCtx.imageSmoothingQuality='high';
+      aiCtx.drawImage(aiBitmap,0,0,targetW,targetH);aiBitmap.close();
+      // Retain 28% of the captured/fused crop as a content anchor; 72% AI
+      // reconstruction gives visible recovery while reducing invented texture.
+      aiCtx.globalAlpha=.28;
+      aiCtx.drawImage(c,0,0,targetW,targetH);
+      aiCtx.globalAlpha=1;
+      c=aiCanvas;aiUsed=true;
+      info.gpu+=' · GAN Detail Reconstruction 4x (72% AI blend)';
+    }else info.gpu+=' · AI ব্যর্থ, মূল ফিউশন ছবি রাখা হয়েছে';
+  }else if(S.ai&&!NATIVE)info.gpu+=' · AI-এর জন্য Android APK প্রয়োজন';
+  else if(S.ai&&z<2)info.gpu+=' · AI Zoom ২x থেকে সক্রিয়';
   // Keep output pixel dimensions equal to the full still-photo dimensions at every digital zoom.
   // This is an upscale of the zoom crop, not recovered optical detail.
   var outW=how.sourceW||0,outH=how.sourceH||0;
