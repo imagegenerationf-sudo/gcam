@@ -267,7 +267,7 @@ async function shoot(){
   var ec=caps.exposureCompensation,lo=0,hi=0,hdr=false,i;
   // Native Camera2 capture uses one properly focused full-resolution still.
   // Browser ImageCapture retains multi-frame/HDR processing on non-native builds.
-  var n=useNativeStill?1:(S.mq===0?1:(S.mq===1?(z>=2?3:1):(z>=2?5:3)));
+  var n=useNativeStill?(z>=2?(S.mq===2?5:3):1):(S.mq===0?1:(S.mq===1?(z>=2?3:1):(z>=2?5:3)));
   if(!useNativeStill&&S.hdr===2&&ec){lo=Math.max(ec.min,-2);hi=Math.min(ec.max,2);hdr=(lo<=-.9&&hi>=.9)}
   try{
     if(useNativeStill){msg('Camera2 পূর্ণ রেজোলিউশন ছবি তুলছে — অটোফোকাস স্থির হওয়া পর্যন্ত অপেক্ষা করুন…');await sleep(350)}
