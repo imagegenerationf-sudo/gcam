@@ -439,7 +439,7 @@ public class MainActivity extends Activity {
             int ow = original.getWidth(), oh = original.getHeight();
             // Cap the AI input to one megapixel to keep the 4x output within
             // a practical memory budget on mid-range phones.
-            double factor = Math.min(1.0, Math.sqrt(550000.0 / ((double)ow * oh)));
+            double factor = Math.min(1.0, Math.sqrt(900000.0 / ((double)ow * oh)));
             int contentW = Math.max(1, (int)Math.round(ow * factor));
             int contentH = Math.max(1, (int)Math.round(oh * factor));
             int w = Math.max(128, ((contentW + 127) / 128) * 128);
