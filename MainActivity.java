@@ -2,6 +2,8 @@ package com.zoomcam.app;
 
 import android.Manifest;
 import android.app.Dialog;
+import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.ContentValues;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -45,6 +47,8 @@ public class MainActivity extends ComponentActivity {
     private Button shutter;
     private int zoomStep=1;
     private boolean busy=false;
+    private boolean frontCamera=false, flashOn=false, aiEnabled=true, portraitMode=false;
+    private Button flashButton, flipButton, modeButton, galleryButton, settingsButton;
     private final int REQUEST_CAMERA=71;
 
     @Override public void onCreate(Bundle state) {
@@ -61,15 +65,40 @@ public class MainActivity extends ComponentActivity {
     private GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
     private void buildUi(){
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xFF0E1013);
-        TextView title=text("ZoomCam  ·  AI Camera",20);title.setTypeface(null,1);title.setPadding(0,dp(12),0,dp(10));root.addView(title,new LinearLayout.LayoutParams(-1,dp(54)));
-        FrameLayout stage=new FrameLayout(this);stage.setBackgroundColor(0xFF000000);previewView=new PreviewView(this);previewView.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);previewView.setScaleType(PreviewView.ScaleType.FILL_CENTER);stage.addView(previewView,new FrameLayout.LayoutParams(-1,-1));root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
-        status=text("ক্যামেরা প্রস্তুত হচ্ছে…",13);status.setTextColor(0xFFB7BBC2);status.setPadding(dp(8),dp(8),dp(8),dp(8));root.addView(status,new LinearLayout.LayoutParams(-1,dp(42)));
-        LinearLayout zooms=new LinearLayout(this);zooms.setGravity(Gravity.CENTER);zooms.setPadding(0,dp(4),0,dp(10));
-        for(final int z:new int[]{1,2,3}){Button b=makeButton(z+"x",0xFF242830);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(72),dp(44));p.setMargins(dp(6),0,dp(6),0);zooms.addView(b,p);b.setOnClickListener(v->setZoom(z));}
+        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(14),dp(8),dp(14),dp(8));
+        TextView title=text("ZoomCam",20);title.setTypeface(null,1);title.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);
+        header.addView(title,new LinearLayout.LayoutParams(0,dp(48),1));
+        galleryButton=makeButton("গ্যালারি",0xFF242830);header.addView(galleryButton,new LinearLayout.LayoutParams(dp(92),dp(42)));
+        settingsButton=makeButton("⚙",0xFF242830);LinearLayout.LayoutParams setp=new LinearLayout.LayoutParams(dp(48),dp(42));setp.setMargins(dp(8),0,0,0);header.addView(settingsButton,setp);
+        root.addView(header);
+        FrameLayout stage=new FrameLayout(this);stage.setBackgroundColor(0xFF000000);previewView=new PreviewView(this);previewView.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);previewView.setScaleType(PreviewView.ScaleType.FILL_CENTER);stage.addView(previewView,new FrameLayout.LayoutParams(-1,-1));
+        TextView hint=text("AI PHOTO PROCESSING",10);hint.setTextColor(0xFFF0B73A);hint.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);hint.setPadding(dp(12),0,0,0);FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(-1,dp(34),Gravity.TOP);stage.addView(hint,hp);
+        root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
+        status=text("ক্যামেরা প্রস্তুত হচ্ছে…",13);status.setTextColor(0xFFB7BBC2);status.setPadding(dp(8),dp(5),dp(8),dp(5));root.addView(status,new LinearLayout.LayoutParams(-1,dp(38)));
+        LinearLayout modes=new LinearLayout(this);modes.setGravity(Gravity.CENTER);modes.setPadding(0,dp(4),0,dp(4));
+        modeButton=makeButton("সাধারণ ছবি",0xFF343A44);modes.addView(modeButton,new LinearLayout.LayoutParams(dp(142),dp(40)));
+        root.addView(modes);
+        LinearLayout zooms=new LinearLayout(this);zooms.setGravity(Gravity.CENTER);zooms.setPadding(0,dp(4),0,dp(8));
+        for(final int z:new int[]{1,2,3}){Button b=makeButton(z+"x",0xFF242830);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(72),dp(42));p.setMargins(dp(6),0,dp(6),0);zooms.addView(b,p);b.setOnClickListener(v->setZoom(z));}
         root.addView(zooms);
-        LinearLayout bottom=new LinearLayout(this);bottom.setGravity(Gravity.CENTER);bottom.setPadding(0,dp(8),0,dp(24));
-        shutter=makeButton("●",0xFFF0B73A);shutter.setTextColor(0xFF17191C);shutter.setTextSize(30);LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(82),dp(82));bottom.addView(shutter,sp);shutter.setOnClickListener(v->capture());
+        LinearLayout bottom=new LinearLayout(this);bottom.setGravity(Gravity.CENTER);bottom.setPadding(dp(12),dp(6),dp(12),dp(18));
+        flashButton=makeButton("ফ্ল্যাশ বন্ধ",0xFF242830);bottom.addView(flashButton,new LinearLayout.LayoutParams(dp(104),dp(46)));
+        shutter=makeButton("●",0xFFF0B73A);shutter.setTextColor(0xFF17191C);shutter.setTextSize(30);LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(78),dp(78));sp.setMargins(dp(18),0,dp(18),0);bottom.addView(shutter,sp);
+        flipButton=makeButton("ক্যামেরা ঘোরান",0xFF242830);bottom.addView(flipButton,new LinearLayout.LayoutParams(dp(116),dp(46)));
         root.addView(bottom);setContentView(root);
+        shutter.setOnClickListener(v->capture());
+        flashButton.setOnClickListener(v->{flashOn=!flashOn;if(camera!=null)camera.getCameraControl().enableTorch(flashOn);flashButton.setText(flashOn?"ফ্ল্যাশ চালু":"ফ্ল্যাশ বন্ধ");});
+        flipButton.setOnClickListener(v->{frontCamera=!frontCamera;flashOn=false;startCamera();});
+        modeButton.setOnClickListener(v->{portraitMode=!portraitMode;modeButton.setText(portraitMode?"পোর্ট্রেট মোড":"সাধারণ ছবি");status.setText(portraitMode?"পোর্ট্রেট ফ্রেমিং চালু":"সাধারণ ছবি মোড");});
+        galleryButton.setOnClickListener(v->{try{Intent i=new Intent(Intent.ACTION_VIEW);i.setType("image/*");i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);}catch(Exception e){status.setText("গ্যালারি খোলা যাচ্ছে না");}});
+        settingsButton.setOnClickListener(v->showSettings());
+    }
+    private void showSettings(){
+        String[] items={"স্বয়ংক্রিয় AI প্রসেসিং: "+(aiEnabled?"চালু":"বন্ধ"),"AI Detail Enhancement (জুম ছবিতে)","অ্যাপ সম্পর্কে"};
+        new AlertDialog.Builder(this).setTitle("ZoomCam সেটিংস").setItems(items,(d,which)->{
+            if(which==0||which==1){aiEnabled=!aiEnabled;status.setText("AI স্বয়ংক্রিয় প্রসেসিং "+(aiEnabled?"চালু":"বন্ধ"));}
+            else new AlertDialog.Builder(this).setTitle("ZoomCam").setMessage("ছবি তোলার পর স্বয়ংক্রিয়ভাবে ছবি প্রসেস করে Pictures/ZoomCam ফোল্ডারে সেভ হয়।").setPositiveButton("ঠিক আছে",null).show();
+        }).setNegativeButton("বন্ধ",null).show();
     }
     private Button makeButton(String label,int color){Button b=new Button(this);b.setText(label);b.setTextColor(0xFFF3F1ED);b.setTextSize(16);b.setAllCaps(false);b.setBackground(bg(color,28));return b;}
 
@@ -78,23 +107,24 @@ public class MainActivity extends ComponentActivity {
         future.addListener(()->{try{
             cameraProvider=future.get();Preview preview=new Preview.Builder().setTargetAspectRatio(AspectRatio.RATIO_4_3).build();preview.setSurfaceProvider(previewView.getSurfaceProvider());
             imageCapture=new ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).setTargetAspectRatio(AspectRatio.RATIO_4_3).build();
-            cameraProvider.unbindAll();camera=cameraProvider.bindToLifecycle(this,CameraSelector.DEFAULT_BACK_CAMERA,preview,imageCapture);
+            cameraProvider.unbindAll();CameraSelector selector=frontCamera?CameraSelector.DEFAULT_FRONT_CAMERA:CameraSelector.DEFAULT_BACK_CAMERA;camera=cameraProvider.bindToLifecycle(this,selector,preview,imageCapture);
             status.setText("প্রস্তুত · স্বয়ংক্রিয় ছবি প্রসেসিং চালু");
         }catch(Exception e){status.setText("ক্যামেরা চালু করা যায়নি: "+e.getMessage());}},ContextCompat.getMainExecutor(this));
     }
     private void setZoom(int z){
+        if(frontCamera && z>1){status.setText("সামনের ক্যামেরায় 1x ব্যবহার করুন");return;}
         zoomStep=z;if(camera==null)return;
         try{float max=camera.getCameraInfo().getZoomState().getValue().getMaxZoomRatio();float ratio=Math.min(z,max);camera.getCameraControl().setZoomRatio(ratio);status.setText(z+"x · Main Camera Zoom");}
         catch(Exception e){status.setText("এই জুম মোড সমর্থিত নয়");}
     }
     private void capture(){
-        if(busy||imageCapture==null)return;busy=true;shutter.setEnabled(false);status.setText("ছবি তোলা হচ্ছে…");
+        if(busy||imageCapture==null)return;final int shotZoom=zoomStep;busy=true;shutter.setEnabled(false);status.setText("ছবি তোলা হচ্ছে…");
         imageCapture.takePicture(cameraExecutor,new ImageCapture.OnImageCapturedCallback(){
             @Override public void onCaptureSuccess(ImageProxy image){
                 byte[] bytes=null;try{ByteBuffer buffer=image.getPlanes()[0].getBuffer();bytes=new byte[buffer.remaining()];buffer.get(bytes);}catch(Exception e){}
                 final byte[] jpeg=bytes;final int rotation=image.getImageInfo().getRotationDegrees();image.close();
                 if(jpeg==null){runOnUiThread(()->finishError("ছবি ক্যাপচার করা যায়নি"));return;}
-                processingExecutor.execute(()->processAndSave(jpeg,rotation,zoomStep));
+                processingExecutor.execute(()->processAndSave(jpeg,rotation,shotZoom));
             }
             @Override public void onError(ImageCaptureException e){runOnUiThread(()->finishError("ক্যাপচার সমস্যা: "+e.getMessage()));}
         });
@@ -107,7 +137,7 @@ public class MainActivity extends ComponentActivity {
             if(rotation!=0){Matrix m=new Matrix();m.postRotate(rotation);Bitmap rotated=Bitmap.createBitmap(source,0,0,source.getWidth(),source.getHeight(),m,true);if(rotated!=source)source.recycle();source=rotated;}
             final Bitmap input=source;
             runOnUiThread(()->status.setText(zoom>=2?"AI Detail Enhancement চলছে…":"Natural Photo Processing চলছে…"));
-            if(zoom>=2){
+            if(aiEnabled && zoom>=2){
                 try{
                     Bitmap aiInput=Bitmap.createBitmap(source);
                     ai=runRealEsrgan(aiInput);
@@ -122,7 +152,7 @@ public class MainActivity extends ComponentActivity {
             }
             if(finalBitmap==null)finalBitmap=naturalEnhance(source);
             if(source!=null&&!source.isRecycled()){source.recycle();source=null;}
-            String filename="ZoomCam_"+System.currentTimeMillis()+".jpg";
+            String filename="ZoomCam_"+(portraitMode?"Portrait_":"") +System.currentTimeMillis()+".jpg";
             ContentValues values=new ContentValues();values.put(MediaStore.Images.Media.DISPLAY_NAME,filename);values.put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg");values.put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/ZoomCam");
             Uri uri=getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);if(uri==null)throw new Exception("Gallery insert failed");
             OutputStream out=getContentResolver().openOutputStream(uri);if(out==null)throw new Exception("Gallery stream unavailable");finalBitmap.compress(Bitmap.CompressFormat.JPEG,96,out);out.flush();out.close();
