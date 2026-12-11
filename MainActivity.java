@@ -149,7 +149,7 @@ public class MainActivity extends ComponentActivity {
                 try{finalBitmap=portraitBlur(source);}
                 catch(Throwable portraitError){finalBitmap=null;runOnUiThread(()->status.setText("Portrait blur করা যায়নি; আসল ছবি রাখা হচ্ছে"));}
             }
-            if(aiEnabled && zoom>=2){
+            if(!shotPortrait && aiEnabled && zoom>=2){
                 try{
                     Bitmap aiInput=Bitmap.createBitmap(source);
                     ai=runRealEsrgan(aiInput);
@@ -172,7 +172,7 @@ public class MainActivity extends ComponentActivity {
             ContentValues values=new ContentValues();values.put(MediaStore.Images.Media.DISPLAY_NAME,filename);values.put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg");values.put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/ZoomCam");
             Uri uri=getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);if(uri==null)throw new Exception("Gallery insert failed");
             OutputStream out=getContentResolver().openOutputStream(uri);if(out==null)throw new Exception("Gallery stream unavailable");finalBitmap.compress(Bitmap.CompressFormat.JPEG,96,out);out.flush();out.close();
-            Bitmap show=finalBitmap;final String msg=(shotPortrait?"Portrait Blur":(zoom>=2?"AI + Natural Enhancement":"Natural Enhancement"))+(shotSmooth?" + Face Smooth":"")+" · "+show.getWidth()+"×"+show.getHeight()+" · "+(show.getWidth()*show.getHeight()/1000000.0)+" MP";
+            Bitmap show=finalBitmap;final String msg=(shotPortrait?"Portrait Blur (AI Segmentation)":(zoom>=2?"AI + Natural Enhancement":"Natural Enhancement"))+(shotSmooth?" + Face Smooth":"")+" · "+show.getWidth()+"×"+show.getHeight()+" · "+(show.getWidth()*show.getHeight()/1000000.0)+" MP";
             runOnUiThread(()->{showResult(show,msg);status.setText("প্রসেসিং সম্পন্ন · গ্যালারিতে সেভ হয়েছে");busy=false;shutter.setEnabled(true);});
             finalBitmap=null;
         }catch(Throwable e){if(source!=null&&!source.isRecycled())source.recycle();if(finalBitmap!=null&&!finalBitmap.isRecycled())finalBitmap.recycle();if(ai!=null&&!ai.isRecycled())ai.recycle();finishError("প্রসেসিং ব্যর্থ: "+e.getMessage());}
@@ -191,42 +191,95 @@ public class MainActivity extends ComponentActivity {
             try{
                 int[] inShape=interpreter.getInputTensor(0).shape(),outShape=interpreter.getOutputTensor(0).shape();
                 if(inShape.length!=4||inShape[0]!=1||inShape[3]!=3)throw new IllegalStateException("Portrait model input shape unsupported");
-                int ih=inShape[1],iw=inShape[2];if(iw!=mw||ih!=mh)throw new IllegalStateException("Portrait model expects "+iw+"x"+ih);
+                int ih=inShape[1],iw=inShape[2];
+                if(iw!=mw||ih!=mh)throw new IllegalStateException("Portrait model expects "+iw+"x"+ih);
                 boolean nhwc=outShape.length==4&&outShape[0]==1&&outShape[1]==mh&&outShape[2]==mw&&outShape[3]==1;
                 boolean nchw=outShape.length==4&&outShape[0]==1&&outShape[1]==1&&outShape[2]==mh&&outShape[3]==mw;
                 if(!nhwc&&!nchw)throw new IllegalStateException("Portrait model output shape unsupported");
-                ByteBuffer input=ByteBuffer.allocateDirect(interpreter.getInputTensor(0).numBytes()).order(ByteOrder.nativeOrder());
-                boolean inputFloat=interpreter.getInputTensor(0).dataType()==org.tensorflow.lite.DataType.FLOAT32;
-                for(int color:rgb){float r=((color>>16)&255)/255f,g=((color>>8)&255)/255f,b=(color&255)/255f;
-                    if(inputFloat){input.putFloat(r);input.putFloat(g);input.putFloat(b);}else{input.put((byte)Math.round(r*255));input.put((byte)Math.round(g*255));input.put((byte)Math.round(b*255));}}
-                input.rewind();
-                ByteBuffer output=ByteBuffer.allocateDirect(interpreter.getOutputTensor(0).numBytes()).order(ByteOrder.nativeOrder());
-                interpreter.run(input,output);output.rewind();
-                boolean outputFloat=interpreter.getOutputTensor(0).dataType()==org.tensorflow.lite.DataType.FLOAT32;
-                Bitmap mask=Bitmap.createBitmap(mw,mh,Bitmap.Config.ARGB_8888);int[] alpha=new int[mw*mh];
-                for(int i=0;i<alpha.length;i++){
-                    float p=outputFloat?output.getFloat():((output.get()&255)/255f);
-                    if(p<0f||p>1f)p=(float)(1.0/(1.0+Math.exp(-p)));
-                    float t=Math.max(0f,Math.min(1f,(p-.30f)/.40f));t=t*t*(3f-2f*t);
-                    alpha[i]=((int)(t*255)<<24)|0x00FFFFFF;
+                org.tensorflow.lite.Tensor inTensor=interpreter.getInputTensor(0);
+                ByteBuffer input=ByteBuffer.allocateDirect(inTensor.numBytes()).order(ByteOrder.nativeOrder());
+                boolean inputFloat=inTensor.dataType()==org.tensorflow.lite.DataType.FLOAT32;
+                for(int color:rgb){
+                    float r=((color>>16)&255)/255f,g=((color>>8)&255)/255f,b=(color&255)/255f;
+                    if(inputFloat){input.putFloat(r);input.putFloat(g);input.putFloat(b);}
+                    else{
+                        org.tensorflow.lite.Tensor.QuantizationParams q=inTensor.quantizationParams();
+                        input.put((byte)Math.max(0,Math.min(255,Math.round(r/q.getScale()+q.getZeroPoint()))));
+                        input.put((byte)Math.max(0,Math.min(255,Math.round(g/q.getScale()+q.getZeroPoint()))));
+                        input.put((byte)Math.max(0,Math.min(255,Math.round(b/q.getScale()+q.getZeroPoint()))));
+                    }
                 }
-                mask.setPixels(alpha,0,mw,0,0,mw,mh);
-                // Blur only the background at low resolution to avoid allocating multiple 16MP bitmaps.
-                int bw=Math.max(1,w/10),bh=Math.max(1,h/10);
+                input.rewind();
+                org.tensorflow.lite.Tensor outTensor=interpreter.getOutputTensor(0);
+                ByteBuffer output=ByteBuffer.allocateDirect(outTensor.numBytes()).order(ByteOrder.nativeOrder());
+                interpreter.run(input,output);output.rewind();
+                boolean outputFloat=outTensor.dataType()==org.tensorflow.lite.DataType.FLOAT32;
+                org.tensorflow.lite.Tensor.QuantizationParams oq=outTensor.quantizationParams();
+                int[] maskPixels=new int[mw*mh];long coverage=0;
+                for(int i=0;i<maskPixels.length;i++){
+                    float p;
+                    if(outputFloat)p=output.getFloat();
+                    else p=((output.get()&255)-oq.getZeroPoint())*oq.getScale();
+                    if(p<0f||p>1f)p=(float)(1.0/(1.0+Math.exp(-p)));
+                    // A softer threshold preserves hair, shoulders and clothing edges.
+                    float t=Math.max(0f,Math.min(1f,(p-.18f)/.58f));
+                    t=t*t*(3f-2f*t);
+                    int alpha=Math.max(0,Math.min(255,Math.round(t*255)));
+                    maskPixels[i]=(alpha<<24)|0x00FFFFFF;
+                    if(alpha>127)coverage++;
+                }
+                float subjectCoverage=coverage/(float)(mw*mh);
+                if(subjectCoverage<.025f||subjectCoverage>.985f)
+                    throw new IllegalStateException("Person mask confidence too low ("+Math.round(subjectCoverage*100)+"%)");
+
+                Bitmap mask=Bitmap.createBitmap(mw,mh,Bitmap.Config.ARGB_8888);
+                mask.setPixels(maskPixels,0,mw,0,0,mw,mh);
+                // Feather the segmentation boundary to avoid a hard cut-out halo.
+                mask=featherAlpha(mask,2);
+
+                int bw=Math.max(1,w/8),bh=Math.max(1,h/8);
                 Bitmap background=Bitmap.createScaledBitmap(src,bw,bh,true);
-                background=fastBlur(background,Math.max(5,Math.min(14,Math.min(bw,bh)/35)));
-                Bitmap result=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);Canvas canvas=new Canvas(result);
-                Paint p=new Paint(Paint.FILTER_BITMAP_FLAG|Paint.ANTI_ALIAS_FLAG);
-                canvas.drawBitmap(background,null,new Rect(0,0,w,h),p);
-                BitmapShader sourceShader=new BitmapShader(src,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
-                BitmapShader maskShader=new BitmapShader(mask,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
-                Matrix maskMatrix=new Matrix();maskMatrix.setScale(mw/(float)w,mh/(float)h);maskShader.setLocalMatrix(maskMatrix);
-                ComposeShader foreground=new ComposeShader(sourceShader,maskShader,PorterDuff.Mode.DST_IN);
-                Paint fp=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);fp.setShader(foreground);
-                canvas.drawRect(0,0,w,h,fp);
-                background.recycle();mask.recycle();return result;
+                background=fastBlur(background,Math.max(7,Math.min(18,Math.min(bw,bh)/24)));
+                Bitmap backgroundFull=Bitmap.createScaledBitmap(background,w,h,true);
+                background.recycle();
+
+                Bitmap foreground=Bitmap.createBitmap(src);
+                Bitmap fullMask=Bitmap.createScaledBitmap(mask,w,h,true);
+                mask.recycle();
+                Canvas foregroundCanvas=new Canvas(foreground);
+                Paint maskPaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+                maskPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
+                foregroundCanvas.drawBitmap(fullMask,0,0,maskPaint);
+                maskPaint.setXfermode(null);
+                fullMask.recycle();
+
+                Bitmap result=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+                Canvas canvas=new Canvas(result);
+                Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+                canvas.drawBitmap(backgroundFull,0,0,paint);
+                canvas.drawBitmap(foreground,0,0,paint);
+                backgroundFull.recycle();foreground.recycle();
+                runOnUiThread(()->status.setText("Portrait segmentation সফল · Background Blur প্রয়োগ হয়েছে"));
+                return result;
             }finally{interpreter.close();}
         }
+    }
+
+    private Bitmap featherAlpha(Bitmap input,int radius){
+        int w=input.getWidth(),h=input.getHeight(),n=w*h;
+        int[] pixels=new int[n],tmp=new int[n];input.getPixels(pixels,0,w,0,0,w,h);input.recycle();
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+            int sum=0,count=0;
+            for(int k=-radius;k<=radius;k++){int xx=Math.max(0,Math.min(w-1,x+k));sum+=(pixels[y*w+xx]>>>24);count++;}
+            tmp[y*w+x]=sum/count;
+        }
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+            int sum=0,count=0;
+            for(int k=-radius;k<=radius;k++){int yy=Math.max(0,Math.min(h-1,y+k));sum+=tmp[yy*w+x];count++;}
+            pixels[y*w+x]=((sum/count)<<24)|0x00FFFFFF;
+        }
+        Bitmap out=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        out.setPixels(pixels,0,w,0,0,w,h);return out;
     }
 
     private Bitmap fastBlur(Bitmap input,int radius){
