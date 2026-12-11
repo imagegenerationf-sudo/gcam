@@ -12,6 +12,11 @@ import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.BitmapShader;
+import android.graphics.Shader;
+import android.graphics.ComposeShader;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -47,7 +52,8 @@ public class MainActivity extends ComponentActivity {
     private Button shutter;
     private int zoomStep=1;
     private boolean busy=false;
-    private boolean frontCamera=false, flashOn=false, aiEnabled=true, portraitMode=false;
+    private boolean frontCamera=false, flashOn=false, aiEnabled=true, portraitMode=false, faceSmoothEnabled=false;
+    private int faceSmoothAmount=35;
     private Button flashButton, flipButton, modeButton, galleryButton, settingsButton;
     private final int REQUEST_CAMERA=71;
 
@@ -94,11 +100,13 @@ public class MainActivity extends ComponentActivity {
         settingsButton.setOnClickListener(v->showSettings());
     }
     private void showSettings(){
-        String[] items={"স্বয়ংক্রিয় AI প্রসেসিং: "+(aiEnabled?"চালু":"বন্ধ"),"AI Detail Enhancement (জুম ছবিতে)","অ্যাপ সম্পর্কে"};
-        new AlertDialog.Builder(this).setTitle("ZoomCam সেটিংস").setItems(items,(d,which)->{
-            if(which==0||which==1){aiEnabled=!aiEnabled;status.setText("AI স্বয়ংক্রিয় প্রসেসিং "+(aiEnabled?"চালু":"বন্ধ"));}
-            else new AlertDialog.Builder(this).setTitle("ZoomCam").setMessage("ছবি তোলার পর স্বয়ংক্রিয়ভাবে ছবি প্রসেস করে Pictures/ZoomCam ফোল্ডারে সেভ হয়।").setPositiveButton("ঠিক আছে",null).show();
-        }).setNegativeButton("বন্ধ",null).show();
+        LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(20),dp(8),dp(20),dp(4));
+        CheckBox aiBox=new CheckBox(this);aiBox.setText("জুম ছবিতে AI Detail Enhancement");aiBox.setTextColor(0xFFF3F1ED);aiBox.setButtonTintList(android.content.res.ColorStateList.valueOf(0xFFF0B73A));aiBox.setChecked(aiEnabled);panel.addView(aiBox);
+        CheckBox smoothBox=new CheckBox(this);smoothBox.setText("Face Smooth");smoothBox.setTextColor(0xFFF3F1ED);smoothBox.setButtonTintList(android.content.res.ColorStateList.valueOf(0xFFF0B73A));smoothBox.setChecked(faceSmoothEnabled);panel.addView(smoothBox);
+        TextView amountLabel=text("Face Smooth strength: "+faceSmoothAmount+"%",13);panel.addView(amountLabel);
+        SeekBar amount=new SeekBar(this);amount.setMax(70);amount.setProgress(faceSmoothAmount);panel.addView(amount);
+        amount.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar b,int p,boolean u){faceSmoothAmount=p;amountLabel.setText("Face Smooth strength: "+p+"%");}public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}});
+        new AlertDialog.Builder(this).setTitle("ZoomCam সেটিংস").setView(panel).setPositiveButton("সেভ",(d,w)->{aiEnabled=aiBox.isChecked();faceSmoothEnabled=smoothBox.isChecked();status.setText("সেটিংস সেভ হয়েছে");}).setNegativeButton("বন্ধ",null).show();
     }
     private Button makeButton(String label,int color){Button b=new Button(this);b.setText(label);b.setTextColor(0xFFF3F1ED);b.setTextSize(16);b.setAllCaps(false);b.setBackground(bg(color,28));return b;}
 
@@ -118,25 +126,29 @@ public class MainActivity extends ComponentActivity {
         catch(Exception e){status.setText("এই জুম মোড সমর্থিত নয়");}
     }
     private void capture(){
-        if(busy||imageCapture==null)return;final int shotZoom=zoomStep;busy=true;shutter.setEnabled(false);status.setText("ছবি তোলা হচ্ছে…");
+        if(busy||imageCapture==null)return;final int shotZoom=zoomStep;final boolean shotPortrait=portraitMode,shotSmooth=faceSmoothEnabled;final int shotSmoothAmount=faceSmoothAmount;busy=true;shutter.setEnabled(false);status.setText("ছবি তোলা হচ্ছে…");
         imageCapture.takePicture(cameraExecutor,new ImageCapture.OnImageCapturedCallback(){
             @Override public void onCaptureSuccess(ImageProxy image){
                 byte[] bytes=null;try{ByteBuffer buffer=image.getPlanes()[0].getBuffer();bytes=new byte[buffer.remaining()];buffer.get(bytes);}catch(Exception e){}
                 final byte[] jpeg=bytes;final int rotation=image.getImageInfo().getRotationDegrees();image.close();
                 if(jpeg==null){runOnUiThread(()->finishError("ছবি ক্যাপচার করা যায়নি"));return;}
-                processingExecutor.execute(()->processAndSave(jpeg,rotation,shotZoom));
+                processingExecutor.execute(()->processAndSave(jpeg,rotation,shotZoom,shotPortrait,shotSmooth,shotSmoothAmount));
             }
             @Override public void onError(ImageCaptureException e){runOnUiThread(()->finishError("ক্যাপচার সমস্যা: "+e.getMessage()));}
         });
     }
-    private void processAndSave(byte[] jpeg,int rotation,int zoom){
+    private void processAndSave(byte[] jpeg,int rotation,int zoom,boolean shotPortrait,boolean shotSmooth,int smoothAmount){
         Bitmap source=null,finalBitmap=null,ai=null;
         try{
             source=BitmapFactory.decodeByteArray(jpeg,0,jpeg.length);
             if(source==null)throw new Exception("JPEG decode failed");
             if(rotation!=0){Matrix m=new Matrix();m.postRotate(rotation);Bitmap rotated=Bitmap.createBitmap(source,0,0,source.getWidth(),source.getHeight(),m,true);if(rotated!=source)source.recycle();source=rotated;}
             final Bitmap input=source;
-            runOnUiThread(()->status.setText(zoom>=2?"AI Detail Enhancement চলছে…":"Natural Photo Processing চলছে…"));
+            runOnUiThread(()->status.setText(shotPortrait?"Portrait background blur তৈরি হচ্ছে…":(shotSmooth?"Face Smooth + Photo Processing চলছে…":(zoom>=2?"AI Detail Enhancement চলছে…":"Natural Photo Processing চলছে…"))));
+            if(shotPortrait){
+                try{finalBitmap=portraitBlur(source);}
+                catch(Throwable portraitError){finalBitmap=null;runOnUiThread(()->status.setText("Portrait blur করা যায়নি; আসল ছবি রাখা হচ্ছে"));}
+            }
             if(aiEnabled && zoom>=2){
                 try{
                     Bitmap aiInput=Bitmap.createBitmap(source);
@@ -151,16 +163,119 @@ public class MainActivity extends ComponentActivity {
                 }catch(Throwable aiError){if(ai!=null&&!ai.isRecycled())ai.recycle();ai=null;}
             }
             if(finalBitmap==null)finalBitmap=naturalEnhance(source);
+            if(shotSmooth && smoothAmount>0){
+                Bitmap smoothed=faceSmooth(finalBitmap,smoothAmount);
+                if(smoothed!=null){if(finalBitmap!=source&&!finalBitmap.isRecycled())finalBitmap.recycle();finalBitmap=smoothed;}
+            }
             if(source!=null&&!source.isRecycled()){source.recycle();source=null;}
-            String filename="ZoomCam_"+(portraitMode?"Portrait_":"") +System.currentTimeMillis()+".jpg";
+            String filename="ZoomCam_"+(shotPortrait?"Portrait_":"") +System.currentTimeMillis()+".jpg";
             ContentValues values=new ContentValues();values.put(MediaStore.Images.Media.DISPLAY_NAME,filename);values.put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg");values.put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/ZoomCam");
             Uri uri=getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);if(uri==null)throw new Exception("Gallery insert failed");
             OutputStream out=getContentResolver().openOutputStream(uri);if(out==null)throw new Exception("Gallery stream unavailable");finalBitmap.compress(Bitmap.CompressFormat.JPEG,96,out);out.flush();out.close();
-            Bitmap show=finalBitmap;final String msg=(zoom>=2?"AI + Natural Enhancement":"Natural Enhancement")+" · "+show.getWidth()+"×"+show.getHeight()+" · "+(show.getWidth()*show.getHeight()/1000000.0)+" MP";
+            Bitmap show=finalBitmap;final String msg=(shotPortrait?"Portrait Blur":(zoom>=2?"AI + Natural Enhancement":"Natural Enhancement"))+(shotSmooth?" + Face Smooth":"")+" · "+show.getWidth()+"×"+show.getHeight()+" · "+(show.getWidth()*show.getHeight()/1000000.0)+" MP";
             runOnUiThread(()->{showResult(show,msg);status.setText("প্রসেসিং সম্পন্ন · গ্যালারিতে সেভ হয়েছে");busy=false;shutter.setEnabled(true);});
             finalBitmap=null;
         }catch(Throwable e){if(source!=null&&!source.isRecycled())source.recycle();if(finalBitmap!=null&&!finalBitmap.isRecycled())finalBitmap.recycle();if(ai!=null&&!ai.isRecycled())ai.recycle();finishError("প্রসেসিং ব্যর্থ: "+e.getMessage());}
     }
+    // MediaPipe Selfie Segmentation: infer a soft foreground probability mask offline.
+    private Bitmap portraitBlur(Bitmap src) throws Exception {
+        final int mw=256,mh=256,w=src.getWidth(),h=src.getHeight();
+        Bitmap small=Bitmap.createScaledBitmap(src,mw,mh,true);
+        int[] rgb=new int[mw*mh];small.getPixels(rgb,0,mw,0,0,mw,mh);small.recycle();
+        Interpreter.Options options=new Interpreter.Options();options.setNumThreads(2);
+        try(AssetFileDescriptor afd=getAssets().openFd("mp/selfie_segmentation.tflite");
+            FileInputStream stream=new FileInputStream(afd.getFileDescriptor())){
+            FileChannel channel=stream.getChannel();
+            MappedByteBuffer model=channel.map(FileChannel.MapMode.READ_ONLY,afd.getStartOffset(),afd.getDeclaredLength());
+            Interpreter interpreter=new Interpreter(model,options);
+            try{
+                int[] inShape=interpreter.getInputTensor(0).shape(),outShape=interpreter.getOutputTensor(0).shape();
+                if(inShape.length!=4||inShape[0]!=1||inShape[3]!=3)throw new IllegalStateException("Portrait model input shape unsupported");
+                int ih=inShape[1],iw=inShape[2];if(iw!=mw||ih!=mh)throw new IllegalStateException("Portrait model expects "+iw+"x"+ih);
+                boolean nhwc=outShape.length==4&&outShape[0]==1&&outShape[1]==mh&&outShape[2]==mw&&outShape[3]==1;
+                boolean nchw=outShape.length==4&&outShape[0]==1&&outShape[1]==1&&outShape[2]==mh&&outShape[3]==mw;
+                if(!nhwc&&!nchw)throw new IllegalStateException("Portrait model output shape unsupported");
+                ByteBuffer input=ByteBuffer.allocateDirect(interpreter.getInputTensor(0).numBytes()).order(ByteOrder.nativeOrder());
+                boolean inputFloat=interpreter.getInputTensor(0).dataType()==org.tensorflow.lite.DataType.FLOAT32;
+                for(int color:rgb){float r=((color>>16)&255)/255f,g=((color>>8)&255)/255f,b=(color&255)/255f;
+                    if(inputFloat){input.putFloat(r);input.putFloat(g);input.putFloat(b);}else{input.put((byte)Math.round(r*255));input.put((byte)Math.round(g*255));input.put((byte)Math.round(b*255));}}
+                input.rewind();
+                ByteBuffer output=ByteBuffer.allocateDirect(interpreter.getOutputTensor(0).numBytes()).order(ByteOrder.nativeOrder());
+                interpreter.run(input,output);output.rewind();
+                boolean outputFloat=interpreter.getOutputTensor(0).dataType()==org.tensorflow.lite.DataType.FLOAT32;
+                Bitmap mask=Bitmap.createBitmap(mw,mh,Bitmap.Config.ARGB_8888);int[] alpha=new int[mw*mh];
+                for(int i=0;i<alpha.length;i++){
+                    float p=outputFloat?output.getFloat():((output.get()&255)/255f);
+                    if(p<0f||p>1f)p=(float)(1.0/(1.0+Math.exp(-p)));
+                    float t=Math.max(0f,Math.min(1f,(p-.30f)/.40f));t=t*t*(3f-2f*t);
+                    alpha[i]=((int)(t*255)<<24)|0x00FFFFFF;
+                }
+                mask.setPixels(alpha,0,mw,0,0,mw,mh);
+                // Blur only the background at low resolution to avoid allocating multiple 16MP bitmaps.
+                int bw=Math.max(1,w/10),bh=Math.max(1,h/10);
+                Bitmap background=Bitmap.createScaledBitmap(src,bw,bh,true);
+                background=fastBlur(background,Math.max(5,Math.min(14,Math.min(bw,bh)/35)));
+                Bitmap result=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);Canvas canvas=new Canvas(result);
+                Paint p=new Paint(Paint.FILTER_BITMAP_FLAG|Paint.ANTI_ALIAS_FLAG);
+                canvas.drawBitmap(background,null,new Rect(0,0,w,h),p);
+                BitmapShader sourceShader=new BitmapShader(src,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+                BitmapShader maskShader=new BitmapShader(mask,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+                Matrix maskMatrix=new Matrix();maskMatrix.setScale(mw/(float)w,mh/(float)h);maskShader.setLocalMatrix(maskMatrix);
+                ComposeShader foreground=new ComposeShader(sourceShader,maskShader,PorterDuff.Mode.DST_IN);
+                Paint fp=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);fp.setShader(foreground);
+                canvas.drawRect(0,0,w,h,fp);
+                background.recycle();mask.recycle();return result;
+            }finally{interpreter.close();}
+        }
+    }
+
+    private Bitmap fastBlur(Bitmap input,int radius){
+        int w=input.getWidth(),h=input.getHeight();int[] a=new int[w*h],tmp=new int[w*h];
+        input.getPixels(a,0,w,0,0,w,h);input.recycle();
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+            long rr=0,gg=0,bb=0;int n=0;
+            for(int k=-radius;k<=radius;k++){int xx=Math.max(0,Math.min(w-1,x+k)),v=a[y*w+xx];rr+=(v>>16)&255;gg+=(v>>8)&255;bb+=v&255;n++;}
+            tmp[y*w+x]=0xFF000000|((int)(rr/n)<<16)|((int)(gg/n)<<8)|(int)(bb/n);
+        }
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+            long rr=0,gg=0,bb=0;int n=0;
+            for(int k=-radius;k<=radius;k++){int yy=Math.max(0,Math.min(h-1,y+k)),v=tmp[yy*w+x];rr+=(v>>16)&255;gg+=(v>>8)&255;bb+=v&255;n++;}
+            a[y*w+x]=0xFF000000|((int)(rr/n)<<16)|((int)(gg/n)<<8)|(int)(bb/n);
+        }
+        Bitmap out=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);out.setPixels(a,0,w,0,0,w,h);return out;
+    }
+
+    // Conservative skin-only smoothing: blend a softly blurred image through a skin-colour mask.
+    private Bitmap faceSmooth(Bitmap src,int strength){
+        try{
+            int w=src.getWidth(),h=src.getHeight(),mw=256,mh=256;
+            Bitmap small=Bitmap.createScaledBitmap(src,mw,mh,true);int[] px=new int[mw*mh];small.getPixels(px,0,mw,0,0,mw,mh);small.recycle();
+            int[] maskPx=new int[mw*mh];
+            for(int i=0;i<px.length;i++){
+                int c=px[i],r=(c>>16)&255,g=(c>>8)&255,b=c&255;
+                int max=Math.max(r,Math.max(g,b)),min=Math.min(r,Math.min(g,b));
+                float cb=128f-.168736f*r-.331264f*g+.5f*b,cr=128f+.5f*r-.418688f*g-.081312f*b;
+                boolean skin=r>65&&g>35&&b>20&&max-min>12&&r>g&&r>b&&cb>=77&&cb<=127&&cr>=132&&cr<=180;
+                int a=skin?Math.min(255,Math.max(0,(strength*255)/100)):0;
+                maskPx[i]=(a<<24)|0x00FFFFFF;
+            }
+            Bitmap mask=Bitmap.createBitmap(maskPx,mw,mh,Bitmap.Config.ARGB_8888);
+            int bw=Math.max(1,w/8),bh=Math.max(1,h/8);
+            Bitmap blur=Bitmap.createScaledBitmap(src,bw,bh,true);
+            blur=fastBlur(blur,Math.max(2,Math.min(8,Math.min(bw,bh)/55)));
+            Bitmap result=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);Canvas canvas=new Canvas(result);
+            canvas.drawBitmap(src,0,0,null);
+            BitmapShader blurShader=new BitmapShader(blur,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+            Matrix bm=new Matrix();bm.setScale(bw/(float)w,bh/(float)h);blurShader.setLocalMatrix(bm);
+            BitmapShader maskShader=new BitmapShader(mask,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+            Matrix mm=new Matrix();mm.setScale(mw/(float)w,mh/(float)h);maskShader.setLocalMatrix(mm);
+            ComposeShader layer=new ComposeShader(blurShader,maskShader,PorterDuff.Mode.DST_IN);
+            Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);paint.setShader(layer);
+            canvas.drawRect(0,0,w,h,paint);
+            blur.recycle();mask.recycle();return result;
+        }catch(Throwable e){return null;}
+    }
+
     private Bitmap naturalEnhance(Bitmap src){
         int w=src.getWidth(),h=src.getHeight();Bitmap out=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
         int[] prev=new int[w],cur=new int[w],next=new int[w],dst=new int[w];
