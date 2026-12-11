@@ -275,7 +275,7 @@ async function shoot(){
     if(hdr)await setExp(0);
     var burstFrames=null;
     if(useNativeStill&&n>1&&typeof ZC.captureBurst==='function'){
-      try{burstFrames=JSON.parse(ZC.captureBurst(n));if(!Array.isArray(burstFrames)||burstFrames.length!==n)burstFrames=null}
+      try{burstFrames=JSON.parse(ZC.captureBurst(n));if(!Array.isArray(burstFrames)||!burstFrames.length)burstFrames=null;else n=burstFrames.length}
       catch(burstError){burstFrames=null}
     }
     for(i=0;i<n;i++){
@@ -683,7 +683,13 @@ async function render(fr,z,how){
   // Keep output pixel dimensions equal to the full still-photo dimensions at every digital zoom.
   // This is an upscale of the zoom crop, not recovered optical detail.
   var outW=how.sourceW||0,outH=how.sourceH||0;
-  if(S.full&&outW>0&&outH>0&&outW*outH<=20000000&&(c.width!==outW||c.height!==outH)){
+  // Crop from the full-resolution sensor JPEG first, then size the final file
+  // near 16MP. A 64MP sensor frame is not itself the desired output size.
+  if(outW>0&&outH>0&&outW*outH>20000000){
+    var outputScale=Math.sqrt(16000000/(outW*outH));
+    outW=Math.round(outW*outputScale);outH=Math.round(outH*outputScale);
+  }
+  if(S.full&&outW>0&&outH>0&&(c.width!==outW||c.height!==outH)){
     try{
       var up=mk(outW,outH),ux=up.getContext('2d');
       ux.imageSmoothingEnabled=true;ux.imageSmoothingQuality='high';
