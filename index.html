@@ -658,28 +658,41 @@ async function render(fr,z,how){
   await sleep(10);
   if(S.pt)softBg(c,mc,info);
   var aiUsed=false;
-  // Generative-style GAN super-resolution is reserved for meaningful digital zoom.
-  // Keep a clean copy of the merged crop and blend it back after AI inference so
-  // reconstructed texture cannot completely replace captured scene information.
+  // Real post-capture enhancement: apply the on-device 4x GAN result to the
+  // captured crop, while retaining a controlled blend of the real photograph.
+  // This is deliberately zoom-only; 1x photos use the natural GPU pipeline.
   if(S.ai&&NATIVE&&z>=2){
-    msg('AI Generative Zoom চলছে — ডিটেইল পুনর্গঠন হচ্ছে…');
+    msg('AI Super Resolution চলছে — ছবির ডিটেইল উন্নত হচ্ছে…');
     var aiResult=await runNativeAi(c),aiBitmap=aiResult.bitmap;
     if(aiBitmap){
-      var targetW=how.sourceW||c.width,targetH=how.sourceH||c.height;
-      // Safety rollback: do not composite unvalidated GAN pixels into the
-      // user's photograph. Preserve the original multi-frame fused/enhanced
-      // image exactly; keep the inference result diagnostic-only until quality
-      // is validated on-device against real crops.
-      aiBitmap.close();
-      info.gpu+=' · AI গণনা সম্পন্ন, ফলাফল প্রয়োগ হয়নি (মূল ছবি সুরক্ষিত)';
-      msg('AI ফলাফল যাচাই না হওয়া পর্যন্ত মূল ছবি রাখা হয়েছে');
+      try{
+        var aw=aiBitmap.width,ah=aiBitmap.height;
+        if(aw>=c.width&&ah>=c.height&&aw*ah<=24000000){
+          var aiCanvas=mk(aw,ah),ax=aiCanvas.getContext('2d');
+          ax.imageSmoothingEnabled=true;ax.imageSmoothingQuality='high';
+          ax.drawImage(c,0,0,aw,ah);
+          // Moderate AI contribution avoids waxy faces and invented lettering.
+          ax.globalAlpha=.42;
+          ax.drawImage(aiBitmap,0,0,aw,ah);
+          ax.globalAlpha=1;
+          c=aiCanvas;aiUsed=true;
+          info.gpu+=' · AI 4x Super Resolution প্রয়োগ হয়েছে (42% blend)';
+          msg('AI Enhancement সম্পন্ন — ফাইনাল ছবি তৈরি হচ্ছে…');
+        }else{
+          info.gpu+=' · AI আউটপুটের সাইজ নিরাপদ সীমার বাইরে, মূল ছবি রাখা হয়েছে';
+        }
+      }catch(aiComposeError){
+        info.gpu+=' · AI blend ব্যর্থ, মূল ছবি রাখা হয়েছে';
+      }finally{
+        if(aiBitmap.close)aiBitmap.close();
+      }
     }else{
       var reason=aiResult.error||'অজানা AI ত্রুটি';
       info.gpu+=' · AI ব্যর্থ: '+reason;
-      msg('AI কাজ করেনি: '+reason);
+      msg('AI কাজ করেনি: '+reason+' — উন্নত নরমাল প্রসেসিং ব্যবহার হচ্ছে');
     }
   }else if(S.ai&&!NATIVE)info.gpu+=' · AI-এর জন্য Android APK প্রয়োজন';
-  else if(S.ai&&z<2)info.gpu+=' · AI Zoom ২x থেকে সক্রিয়';
+  else if(S.ai&&z<2)info.gpu+=' · ১x ছবিতে Natural GPU Processing';
   // Keep output pixel dimensions equal to the full still-photo dimensions at every digital zoom.
   // This is an upscale of the zoom crop, not recovered optical detail.
   var outW=how.sourceW||0,outH=how.sourceH||0;
