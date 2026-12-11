@@ -200,6 +200,39 @@ public class MainActivity extends Activity {
         }
 
 
+        // Pick the largest real JPEG size exposed by Camera2, including
+        // high-resolution remosaic outputs. Keep a 4:3 preference and cap at
+        // 70MP to avoid selecting pathological vendor sizes.
+        private Size chooseStillSize(CameraCharacteristics chars) {
+            android.hardware.camera2.params.StreamConfigurationMap map =
+                chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+            if (map == null) return null;
+            ArrayList<Size> sizes = new ArrayList<>();
+            Size[] regular = map.getOutputSizes(ImageFormat.JPEG);
+            if (regular != null) for (Size z : regular) sizes.add(z);
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                Size[] high = map.getHighResolutionOutputSizes(ImageFormat.JPEG);
+                if (high != null) for (Size z : high) {
+                    boolean exists = false;
+                    for (Size old : sizes) if (old.getWidth() == z.getWidth() && old.getHeight() == z.getHeight()) { exists = true; break; }
+                    if (!exists) sizes.add(z);
+                }
+            }
+            Size best = null;
+            long bestPixels = 0;
+            for (Size z : sizes) {
+                long pixels = (long) z.getWidth() * z.getHeight();
+                double aspect = (double) z.getWidth() / (double) z.getHeight();
+                if (pixels > 70000000L || Math.abs(aspect - (4.0 / 3.0)) > 0.10) continue;
+                if (pixels > bestPixels) { best = z; bestPixels = pixels; }
+            }
+            if (best == null) for (Size z : sizes) {
+                long pixels = (long) z.getWidth() * z.getHeight();
+                if (pixels <= 70000000L && pixels > bestPixels) { best = z; bestPixels = pixels; }
+            }
+            return best;
+        }
+
         // Captures one full-resolution JPEG through Camera2. The WebView preview
         // must be stopped before calling this method so Camera2 can own the device.
         @JavascriptInterface
@@ -238,29 +271,17 @@ public class MainActivity extends Activity {
                 android.hardware.camera2.params.StreamConfigurationMap map =
                     chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
                 if (map == null) return "";
-                Size[] jpegSizes = map.getOutputSizes(ImageFormat.JPEG);
                 Size[] previewSizes = map.getOutputSizes(SurfaceTexture.class);
-                if (jpegSizes == null || jpegSizes.length == 0 || previewSizes == null || previewSizes.length == 0) return "";
-                // Prefer the sensor's native ~16MP binned JPEG mode. Some
-                // phones advertise a 64MP remosaic mode first, while the
-                // normal full-quality still mode is around 16MP.
-                Size chosenStill = null;
-                double chosenScore = Double.MAX_VALUE;
-                for (Size candidate : jpegSizes) {
-                    double mp = ((double)candidate.getWidth()*candidate.getHeight())/1000000.0;
-                    if (mp > 20.0) continue;
-                    double aspect = (double)candidate.getWidth()/candidate.getHeight();
-                    double score = Math.abs(mp-16.0) + Math.abs(aspect-(4.0/3.0))*8.0;
-                    if (score < chosenScore) { chosenScore=score; chosenStill=candidate; }
-                }
-                if (chosenStill == null) {
-                    chosenStill = jpegSizes[0];
-                    for (Size candidate : jpegSizes) {
-                        if ((long)candidate.getWidth()*candidate.getHeight() >
-                            (long)chosenStill.getWidth()*chosenStill.getHeight()) chosenStill=candidate;
-                    }
-                }
-                final Size stillSize = chosenStill;
+                if (previewSizes == null || previewSizes.length == 0) return "";
+                final Size stillSize = chooseStillSize(chars);
+                if (stillSize == null) return "";
+                // A remosaic/high-res frame contains far more real crop detail,
+                // but five 64MP JPEGs can exhaust mobile memory. Use one high-res
+                // source frame; retain multi-frame fusion for normal binned sizes.
+                final int count = ((long) stillSize.getWidth() * stillSize.getHeight() > 20000000L)
+                    ? 1 : requestedFrames;
+                final CountDownLatch imageReady = new CountDownLatch(count);
+                final List<String> jpegs = Collections.synchronizedList(new ArrayList<String>());
                 Size previewSize = previewSizes[0];
                 for (Size candidate : previewSizes) {
                     if (candidate.getWidth() <= 1280 && candidate.getHeight() <= 720 &&
@@ -402,15 +423,13 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String captureBurst(int requestedCount) {
             if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return "[]";
-            final int count = Math.max(1, Math.min(5, requestedCount));
+            final int requestedFrames = Math.max(1, Math.min(5, requestedCount));
             final CameraManager manager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
             final HandlerThread thread = new HandlerThread("ZoomCam-Camera2");
             thread.start();
             final Handler handler = new Handler(thread.getLooper());
             final CountDownLatch sessionReady = new CountDownLatch(1);
             final CountDownLatch focusReady = new CountDownLatch(1);
-            final CountDownLatch imageReady = new CountDownLatch(count);
-            final List<String> jpegs = Collections.synchronizedList(new ArrayList<String>());
             final AtomicReference<CameraDevice> deviceRef = new AtomicReference<>();
             final AtomicReference<CameraCaptureSession> sessionRef = new AtomicReference<>();
             final AtomicReference<ImageReader> readerRef = new AtomicReference<>();
